@@ -9,6 +9,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using MimzChainWeb.Bridge;
 using Npgsql;
 
 namespace MimzChainWeb
@@ -1803,6 +1804,9 @@ namespace MimzChainWeb
             mimzChain.LoadOrInitialize();
 
             var builder = WebApplication.CreateBuilder(args);
+
+            // Bridge deposit watcher (testnet only). Registered only when MIMZ_BRIDGE_ENABLED=1.
+            builder.Services.AddBridgeWatcher();
 
             // Per-IP fixed-window limit for all API routes (uses X-Forwarded-For only from loopback).
             builder.Services.AddRateLimiter(options =>
