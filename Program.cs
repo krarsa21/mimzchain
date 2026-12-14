@@ -1740,7 +1740,6 @@ namespace MimzChainWeb
         }
     }
 
-    public record HdDeriveReq(string Mnemonic, int AccountIndex);
     public record WalletInfoReq(string Address);
     public record SignedTxDto(string TxId, string From, string To, string Asset, decimal Amount, string Action, string Note, long CreatedAt, string SenderPublicKey, string Signature);
     public record SignedTransferReq(SignedTxDto Tx, List<SignedTxDto> Fees);
@@ -1858,24 +1857,6 @@ namespace MimzChainWeb
             app.MapGet("/api/network/fee-addresses", () => Results.Json(mimzChain.GetFeeAddresses()));
             app.MapGet("/api/explorer/home", () => Results.Json(mimzChain.GetExplorerHome()));
             app.MapGet("/api/explorer/search", (string q) => Results.Json(mimzChain.SearchExplorer(q)));
-
-            app.MapPost("/api/hd/create", () =>
-            {
-                string mnemonic = MimzWallet.GenerateMnemonic12();
-                var w = MimzWallet.DeriveSubWallet(mnemonic, 0);
-                return Results.Json(new { mnemonic, address = w.Address, accountIndex = 0 });
-            });
-
-            app.MapPost("/api/hd/derive", (HdDeriveReq req) =>
-            {
-                try
-                {
-                    string norm = MimzWallet.NormalizeMnemonic(req.Mnemonic);
-                    var w = MimzWallet.DeriveSubWallet(norm, req.AccountIndex);
-                    return Results.Json(new { normalizedMnemonic = norm, address = w.Address, accountIndex = w.AccountIndex });
-                }
-                catch { return Results.BadRequest(new { error = "Invalid recovery phrase." }); }
-            });
 
             app.MapPost("/api/wallet/info", (WalletInfoReq req) =>
             {

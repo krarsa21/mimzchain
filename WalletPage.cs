@@ -60,9 +60,9 @@ namespace MimzChainWeb
   <div class="top">
     <div class="brand"><img src="/assets/mimz.png" alt="MIMZ" width="32" height="32" style="border-radius:50%" /><span>Mimzcoin</span></div>
     <div class="row">
-      <button class="btn-ghost" style="padding:5px 10px;font-size:0.76rem" id="langBtn" onclick="toggleLang()">&#1593;&#1585;&#1576;&#1610;</button>
+      <button class="btn-ghost" style="padding:5px 10px;font-size:0.76rem" id="langBtn" data-click="toggleLang">&#1593;&#1585;&#1576;&#1610;</button>
       <span class="pill pill-ok" id="netPill">Online</span>
-      <button class="btn-ghost" style="padding:5px 10px;font-size:0.76rem;display:none" id="lockBtn" onclick="lockWallet()">Lock</button>
+      <button class="btn-ghost" style="padding:5px 10px;font-size:0.76rem;display:none" id="lockBtn" data-click="lockWallet">Lock</button>
       <a class="btn btn-ghost" style="padding:5px 10px;font-size:0.76rem" href="/" target="_blank" rel="noopener">Explorer</a>
     </div>
   </div>
@@ -72,8 +72,8 @@ namespace MimzChainWeb
     <div class="logo" style="width:52px;height:52px;font-size:1.4rem;margin:0 auto 12px auto">M</div>
     <h2 style="margin:0 0 8px 0" data-i18n="welcomeTitle">Welcome to Mimzcoin</h2>
     <p class="mono" style="font-size:0.84rem;line-height:1.5;margin-bottom:20px" data-i18n="welcomeSub">Your wallet is protected by a password, and you can always restore it with the recovery words.</p>
-    <button class="btn-cyan" style="width:100%;padding:12px;margin-bottom:10px" onclick="startCreate()" data-i18n="btnCreate">Create a new wallet</button>
-    <button class="btn-ghost" style="width:100%;padding:12px" onclick="showView('viewRestore')" data-i18n="btnHaveWords">I have recovery words</button>
+    <button class="btn-cyan" style="width:100%;padding:12px;margin-bottom:10px" data-click="startCreate" data-i18n="btnCreate">Create a new wallet</button>
+    <button class="btn-ghost" style="width:100%;padding:12px" data-click="showView" data-args="[&quot;viewRestore&quot;]" data-i18n="btnHaveWords">I have recovery words</button>
   </div>
 
   <!-- 2. CREATE SEED VIEW -->
@@ -81,12 +81,12 @@ namespace MimzChainWeb
     <h3 style="margin:0 0 6px 0" data-i18n="saveSeedTitle">Save your 12 recovery words</h3>
     <div class="mono" data-i18n="saveSeedWarn">Write these 12 words down safely. After entering the wallet, they will stay hidden.</div>
     <div class="seed-box" id="newSeedText"></div>
-    <button class="btn-ghost" style="width:100%;margin-bottom:10px" onclick="copyNewSeed()" data-i18n="copyWords">Copy 12 Words</button>
+    <button class="btn-ghost" style="width:100%;margin-bottom:10px" data-click="copyNewSeed" data-i18n="copyWords">Copy 12 Words</button>
     <input id="createPass1" type="password" placeholder="New password (min 12 chars)" />
     <input id="createPass2" type="password" placeholder="Confirm password" />
     <div class="status" id="createErr"></div>
-    <button class="btn-cyan" style="width:100%;margin-top:8px;padding:11px" onclick="finishCreate()" data-i18n="enterWallet">Enter Wallet</button>
-    <button class="btn-ghost" style="width:100%;margin-top:8px" onclick="showView('viewWelcome')" data-i18n="back">Back</button>
+    <button class="btn-cyan" style="width:100%;margin-top:8px;padding:11px" data-click="finishCreate" data-i18n="enterWallet">Enter Wallet</button>
+    <button class="btn-ghost" style="width:100%;margin-top:8px" data-click="showView" data-args="[&quot;viewWelcome&quot;]" data-i18n="back">Back</button>
   </div>
 
   <!-- 3. RESTORE WALLET VIEW -->
@@ -97,23 +97,23 @@ namespace MimzChainWeb
     <input id="restorePass1" type="password" placeholder="New password (min 12 chars)" />
     <input id="restorePass2" type="password" placeholder="Confirm password" />
     <div class="status" id="restoreErr"></div>
-    <button class="btn-cyan" style="width:100%;margin-top:8px;padding:11px" onclick="finishRestore()" data-i18n="restoreBtn">Restore</button>
-    <button class="btn-ghost" style="width:100%;margin-top:8px" onclick="showView('viewWelcome')" data-i18n="back">Back</button>
+    <button class="btn-cyan" style="width:100%;margin-top:8px;padding:11px" data-click="finishRestore" data-i18n="restoreBtn">Restore</button>
+    <button class="btn-ghost" style="width:100%;margin-top:8px" data-click="showView" data-args="[&quot;viewWelcome&quot;]" data-i18n="back">Back</button>
   </div>
 
   <!-- 4. LOCK / UNLOCK VIEW -->
   <div id="viewUnlock" class="panel" style="display:none;text-align:center">
     <h3 style="margin:0 0 8px 0" data-i18n="unlockTitle">Unlock Mimzcoin Wallet</h3>
-    <input id="unlockPass" type="password" placeholder="Enter wallet password" onkeydown="if(event.key==='Enter') doUnlock()" />
+    <input id="unlockPass" type="password" placeholder="Enter wallet password" data-keydown="doUnlock" data-key="Enter" />
     <div class="status" id="unlockErr"></div>
-    <button class="btn-cyan" style="width:100%;margin-top:8px;padding:11px" onclick="doUnlock()" data-i18n="unlockBtn">Unlock</button>
-    <button class="btn-ghost" style="width:100%;margin-top:10px" onclick="resetLocalVault()" data-i18n="switchWords">Use different recovery words</button>
+    <button class="btn-cyan" style="width:100%;margin-top:8px;padding:11px" data-click="doUnlock" data-i18n="unlockBtn">Unlock</button>
+    <button class="btn-ghost" style="width:100%;margin-top:10px" data-click="resetLocalVault" data-i18n="switchWords">Use different recovery words</button>
   </div>
 
   <!-- 5. MAIN WALLET APP -->
   <div id="viewApp" style="display:none;flex-direction:column;gap:12px">
     <div class="detail-bar" id="detailBar" style="display:none">
-      <button class="btn-ghost" style="padding:6px 12px;font-size:0.82rem" data-i18n="back" onclick="openSection('home')">Back</button>
+      <button class="btn-ghost" style="padding:6px 12px;font-size:0.82rem" data-i18n="back" data-click="openSection" data-args="[&quot;home&quot;]">Back</button>
       <b id="detailTitle"></b>
       <span style="width:60px"></span>
     </div>
@@ -129,19 +129,19 @@ namespace MimzChainWeb
       <div style="font-size:0.95rem;color:#93c5fd"><b id="mimzBal">0.0000</b> MIMZ</div>
       <div class="addr">
         <span id="activeAddr">--</span>
-        <button class="mini-btn" onclick="copyActiveAddr()">Copy</button>
+        <button class="mini-btn" data-click="copyActiveAddr">Copy</button>
       </div>
       <div id="heroMasterMint" class="row" style="display:none;margin-top:10px">
         <input id="heroUsdtAmt" type="number" value="10000" min="1" style="flex:1;margin:0;padding:8px" />
-        <button class="btn-green" onclick="mintUsdtQuick()">+ Mint USDT ($1)</button>
+        <button class="btn-green" data-click="mintUsdtQuick">+ Mint USDT ($1)</button>
       </div>
     </div>
 
     <div class="actions-4" id="actionsBar">
-      <button class="act-btn" onclick="openSection('send')"><span>&#8599;</span><span data-i18n="send">Send</span></button>
-      <button class="act-btn" onclick="openSection('recv')"><span>&#8601;</span><span data-i18n="receive">Receive</span></button>
-      <button class="act-btn" onclick="openSection('swap')"><span>&#8646;</span><span data-i18n="swap">Swap</span></button>
-      <button class="act-btn" onclick="openSection('miner')"><span>&#127873;</span><span>Grant</span></button>
+      <button class="act-btn" data-click="openSection" data-args="[&quot;send&quot;]"><span>&#8599;</span><span data-i18n="send">Send</span></button>
+      <button class="act-btn" data-click="openSection" data-args="[&quot;recv&quot;]"><span>&#8601;</span><span data-i18n="receive">Receive</span></button>
+      <button class="act-btn" data-click="openSection" data-args="[&quot;swap&quot;]"><span>&#8646;</span><span data-i18n="swap">Swap</span></button>
+      <button class="act-btn" data-click="openSection" data-args="[&quot;miner&quot;]"><span>&#127873;</span><span>Grant</span></button>
     </div>
 
     <!-- HOME -->
@@ -166,7 +166,7 @@ namespace MimzChainWeb
       <select id="sendAsset"></select>
       <input id="sendTo" placeholder="Recipient Address (MIMZ...)" />
       <input id="sendAmt" type="number" step="any" min="0" placeholder="Amount" />
-      <button class="btn-blue" style="width:100%;margin-top:10px" onclick="doSend()">Sign (ECDSA) &amp; Send</button>
+      <button class="btn-blue" style="width:100%;margin-top:10px" data-click="doSend">Sign (ECDSA) &amp; Send</button>
     </div>
 
     <!-- RECEIVE -->
@@ -174,15 +174,15 @@ namespace MimzChainWeb
       <h3 style="margin:0 0 8px 0" data-i18n="receive">Receive</h3>
       <div id="identicon" style="margin:8px auto;background:#ffffff;padding:22px;border-radius:12px;width:fit-content;line-height:0"></div>
       <div class="addr" style="justify-content:center"><span id="recvAddr">--</span></div>
-      <button class="btn-cyan" style="width:100%;margin-top:8px" onclick="copyActiveAddr()">Copy Receive Address</button>
+      <button class="btn-cyan" style="width:100%;margin-top:8px" data-click="copyActiveAddr">Copy Receive Address</button>
     </div>
 
     <!-- SWAP -->
     <div id="secSwap" class="panel" style="display:none">
       <div class="row" style="justify-content:space-between">
         <div class="tabs-2">
-          <div class="tab-pill active" id="pillMarket" onclick="setSwapMode('market')">Market</div>
-          <div class="tab-pill" id="pillLimit" onclick="setSwapMode('limit')">Limit</div>
+          <div class="tab-pill active" id="pillMarket" data-click="setSwapMode" data-args="[&quot;market&quot;]">Market</div>
+          <div class="tab-pill" id="pillLimit" data-click="setSwapMode" data-args="[&quot;limit&quot;]">Limit</div>
         </div>
         <span class="pill">Fee 0.25%</span>
         <select id="slippage" style="width:auto;margin:0;padding:4px 6px" title="Slippage tolerance"><option value="0.5">0.5%</option><option value="1">1%</option><option value="2">2%</option></select>
@@ -191,23 +191,23 @@ namespace MimzChainWeb
       <div class="swap-box">
         <div class="row" style="justify-content:space-between">
           <span class="mono">From (Bal: <b id="swapFromBal">0</b>)</span>
-          <div class="row"><button class="mini-btn" onclick="setSwapPct(1)">Max</button><button class="mini-btn" onclick="setSwapPct(0.5)">50%</button></div>
+          <div class="row"><button class="mini-btn" data-click="setSwapPct" data-args="[1]">Max</button><button class="mini-btn" data-click="setSwapPct" data-args="[0.5]">50%</button></div>
         </div>
         <div class="row" style="margin-top:6px">
-          <select id="swapFrom" style="width:36%;margin:0" onchange="updateQuote()"></select>
-          <input id="swapAmt" type="number" step="any" min="0" value="10" style="width:60%;margin:0" oninput="updateQuote()" />
+          <select id="swapFrom" style="width:36%;margin:0" data-change="updateQuote"></select>
+          <input id="swapAmt" type="number" step="any" min="0" value="10" style="width:60%;margin:0" data-input="updateQuote" />
         </div>
         <div class="mono" style="text-align:right;margin-top:4px" id="swapFromUsd">~$0.00</div>
       </div>
 
-      <div style="text-align:center;margin:6px 0"><button class="btn-ghost" onclick="flipSwap()">&darr;&uarr;</button></div>
+      <div style="text-align:center;margin:6px 0"><button class="btn-ghost" data-click="flipSwap">&darr;&uarr;</button></div>
 
       <div class="swap-box">
         <div class="row" style="justify-content:space-between">
           <span class="mono">To (Bal: <b id="swapToBal">0</b>)</span>
         </div>
         <div class="row" style="margin-top:6px">
-          <select id="swapTo" style="width:36%;margin:0" onchange="updateQuote()"></select>
+          <select id="swapTo" style="width:36%;margin:0" data-change="updateQuote"></select>
           <input id="swapOutPreview" readonly value="0" style="width:60%;margin:0;color:var(--cyan);font-weight:700" />
         </div>
         <div class="mono" style="text-align:right;margin-top:4px" id="swapToUsd">~$0.00</div>
@@ -217,9 +217,9 @@ namespace MimzChainWeb
         <div class="row" style="justify-content:space-between">
           <span class="mono">Target Rate (<span id="limPairLbl"></span>)</span>
           <div class="row">
-            <button class="mini-btn" onclick="adjLimit(-0.01)">-1%</button>
-            <button class="mini-btn" onclick="adjLimit(-0.05)">-5%</button>
-            <button class="mini-btn" onclick="adjLimit(-0.10)">-10%</button>
+            <button class="mini-btn" data-click="adjLimit" data-args="[-0.01]">-1%</button>
+            <button class="mini-btn" data-click="adjLimit" data-args="[-0.05]">-5%</button>
+            <button class="mini-btn" data-click="adjLimit" data-args="[-0.1]">-10%</button>
           </div>
         </div>
         <input id="limitRateInput" type="number" step="any" min="0" placeholder="Target rate..." />
@@ -229,7 +229,7 @@ namespace MimzChainWeb
       </div>
 
       <div class="mono" style="margin:8px 0" id="quoteDetails">Select tokens &amp; amount...</div>
-      <button class="btn-cyan" style="width:100%;padding:11px" id="swapSubmitBtn" onclick="submitSwap()">Swap</button>
+      <button class="btn-cyan" style="width:100%;padding:11px" id="swapSubmitBtn" data-click="submitSwap">Swap</button>
 
       <div class="swap-box" style="margin-top:12px" id="chartBox">
         <div class="row" style="justify-content:space-between">
@@ -249,7 +249,7 @@ namespace MimzChainWeb
       <div class="swap-box" style="margin:10px 0">
         <div>Claimed: <b id="grantStatus">loading...</b></div>
       </div>
-      <button class="btn-green" style="width:100%;padding:11px" id="grantBtn" onclick="claimGrant()">Claim 0.5 MIMZ</button>
+      <button class="btn-green" style="width:100%;padding:11px" id="grantBtn" data-click="claimGrant">Claim 0.5 MIMZ</button>
     </div>
 
     <!-- LIQUIDITY & MASTER USDT MINT -->
@@ -259,14 +259,14 @@ namespace MimzChainWeb
         <b class="ok">Master Founder Authority: Mint USDT ($1.00)</b>
         <div class="row" style="margin-top:6px">
           <input id="mintUsdtAmt" type="number" value="10000" min="1" style="flex:1;margin:0" />
-          <button class="btn-green" onclick="mintUsdt()">Mint USDT</button>
+          <button class="btn-green" data-click="mintUsdt">Mint USDT</button>
         </div>
       </div>
       <div id="masterMimzBox" class="swap-box" style="display:none;border-color:var(--green);margin-bottom:10px">
         <b class="ok">Master Founder Authority: Issue MIMZ (total supply cap 100,000,000,000 MIMZ)</b>
         <div class="row" style="margin-top:6px">
           <input id="issueMimzAmt" type="number" value="1000" min="0.00000001" step="any" style="flex:1;margin:0" />
-          <button class="btn-green" onclick="issueMimz()">Issue MIMZ</button>
+          <button class="btn-green" data-click="issueMimz">Issue MIMZ</button>
         </div>
       </div>
 
@@ -276,8 +276,8 @@ namespace MimzChainWeb
           <span class="mono">Deposit (MIMZ or USDT)</span>
         </div>
         <div class="row" style="margin-top:6px">
-          <select id="liqA" style="width:36%;margin:0" onchange="calcLiqB()"></select>
-          <input id="liqAmtA" type="number" step="any" placeholder="Amount" style="width:60%;margin:0" oninput="calcLiqB()" />
+          <select id="liqA" style="width:36%;margin:0" data-change="calcLiqB"></select>
+          <input id="liqAmtA" type="number" step="any" placeholder="Amount" style="width:60%;margin:0" data-input="calcLiqB" />
         </div>
       </div>
 
@@ -288,13 +288,13 @@ namespace MimzChainWeb
           <span class="mono">Paired token (any except USDT)</span>
         </div>
         <div class="row" style="margin-top:6px">
-          <select id="liqB" style="width:36%;margin:0" onchange="calcLiqB()"></select>
+          <select id="liqB" style="width:36%;margin:0" data-change="calcLiqB"></select>
           <input id="liqAmtB" type="number" step="any" placeholder="Amount" style="width:60%;margin:0" />
         </div>
       </div>
 
       <div class="mono" id="liqHint" style="margin-top:8px">First provider sets initial pool price!</div>
-      <button class="btn-blue" style="width:100%;margin-top:8px" onclick="doAddLiq()">Add Liquidity</button>
+      <button class="btn-blue" style="width:100%;margin-top:8px" data-click="doAddLiq">Add Liquidity</button>
 
       <div style="margin-top:12px" id="poolsLiqList"></div>
     </div>
@@ -308,13 +308,13 @@ namespace MimzChainWeb
       <input id="tokSupply" type="number" step="any" min="1" value="100000" placeholder="Initial Supply" />
       <div class="mono" style="margin-top:6px">Logo (optional): PNG, JPG or WebP, 64 KB max</div>
       <input id="tokLogo" type="file" accept="image/png,image/jpeg,image/webp" />
-      <button class="btn-purple" style="width:100%;margin-top:10px" onclick="doCreateToken()">Mint Sub-Token</button>
+      <button class="btn-purple" style="width:100%;margin-top:10px" data-click="doCreateToken">Mint Sub-Token</button>
 
       <div class="swap-box" style="margin-top:14px">
         <b>Import token by contract</b>
         <div class="row" style="margin-top:6px">
           <input id="importAddr" placeholder="MCT..." style="flex:1;margin:0" />
-          <button class="btn-blue" onclick="importToken()">Import</button>
+          <button class="btn-blue" data-click="importToken">Import</button>
         </div>
         <div class="status" id="importStatus"></div>
       </div>
@@ -324,8 +324,8 @@ namespace MimzChainWeb
         <select id="issuerTok" style="margin-top:6px"></select>
         <div class="row" style="margin-top:6px">
           <input id="issuerAmt" type="number" step="any" min="0" placeholder="Amount" style="flex:1;margin:0" />
-          <button class="btn-green" onclick="doMintSub()">Mint</button>
-          <button class="btn-red" onclick="doBurnSub()">Burn</button>
+          <button class="btn-green" data-click="doMintSub">Mint</button>
+          <button class="btn-red" data-click="doBurnSub">Burn</button>
         </div>
         <div class="mono" style="margin-top:4px">Network fee: 0.0001 MIMZ per operation.</div>
       </div>
@@ -336,10 +336,10 @@ namespace MimzChainWeb
 </div>
 
 <div class="bottom-nav" id="bottomNav" style="display:none">
-  <button class="bnav-btn active" id="bnHome" onclick="openSection('home')"><span>&#128179;</span><span data-i18n="wallet">Wallet</span></button>
-  <button class="bnav-btn" id="bnSwap" onclick="openSection('swap')"><span>&#8646;</span><span data-i18n="swap">Swap</span></button>
-  <button class="bnav-btn" id="bnLiq" onclick="openSection('liq')"><span>&#128167;</span><span data-i18n="liquidity">Liquidity</span></button>
-  <button class="bnav-btn" id="bnTokens" onclick="openSection('tokens')"><span>&#129689;</span><span data-i18n="create">Create Token</span></button>
+  <button class="bnav-btn active" id="bnHome" data-click="openSection" data-args="[&quot;home&quot;]"><span>&#128179;</span><span data-i18n="wallet">Wallet</span></button>
+  <button class="bnav-btn" id="bnSwap" data-click="openSection" data-args="[&quot;swap&quot;]"><span>&#8646;</span><span data-i18n="swap">Swap</span></button>
+  <button class="bnav-btn" id="bnLiq" data-click="openSection" data-args="[&quot;liq&quot;]"><span>&#128167;</span><span data-i18n="liquidity">Liquidity</span></button>
+  <button class="bnav-btn" id="bnTokens" data-click="openSection" data-args="[&quot;tokens&quot;]"><span>&#129689;</span><span data-i18n="create">Create Token</span></button>
   <a class="bnav-btn" href="/" target="_blank" rel="noopener" style="text-decoration:none"><span>&#128269;</span><span>MimzScan</span></a>
 </div>
 
@@ -379,10 +379,49 @@ namespace MimzChainWeb
   function hex2bytes(h) { const out = new Uint8Array(h.length / 2); for (let i = 0; i < out.length; i++) out[i] = parseInt(h.substr(i * 2, 2), 16); return out; }
   const bigFromBytes = u8 => BigInt('0x' + hex(u8));
 
+  const WORDS = [
+    'able', 'acid', 'aged', 'also', 'area', 'army', 'atom', 'aunt', 'auto', 'away', 'axis', 'baby',
+    'back', 'bail', 'bake', 'ball', 'band', 'bank', 'bark', 'base', 'bath', 'beam', 'bean', 'bear',
+    'beat', 'beef', 'bell', 'belt', 'bend', 'best', 'bike', 'bill', 'bind', 'bird', 'bite', 'blue',
+    'blur', 'boat', 'body', 'bold', 'bolt', 'bomb', 'bond', 'bone', 'book', 'boom', 'boot', 'born',
+    'boss', 'both', 'bowl', 'box', 'boy', 'brave', 'bread', 'brick', 'bridge', 'bright', 'bring',
+    'broad', 'broke', 'brown', 'brush', 'build', 'bulb', 'bulk', 'bull', 'burn', 'burst', 'busy',
+    'buy', 'buzz', 'byte', 'cage', 'cake', 'call', 'calm', 'camp', 'canal', 'candy', 'cane',
+    'cape', 'card', 'care', 'cargo', 'cart', 'case', 'cash', 'cast', 'cave', 'cell', 'chain',
+    'chair', 'chalk', 'charm', 'chart', 'chase', 'chat', 'cheap', 'check', 'cheek', 'cheer',
+    'cheese', 'chef', 'cherry', 'chest', 'chief', 'child', 'chill', 'chin', 'chip', 'choice',
+    'choose', 'chord', 'chorus', 'chosen', 'chrome', 'chunk', 'circle', 'cite', 'city', 'civic',
+    'claim', 'clan', 'clap', 'clash', 'clasp', 'class', 'clean', 'clear', 'clerk', 'click',
+    'cliff', 'climb', 'cling', 'clip', 'clock', 'clone', 'close', 'cloth', 'cloud', 'club', 'clue',
+    'cluster', 'coach', 'coast', 'coat', 'code', 'coil', 'coin', 'cold', 'collar', 'collect',
+    'color', 'column', 'combat', 'combine', 'come', 'comfort', 'comic', 'common', 'comply',
+    'confirm', 'connect', 'consider', 'control', 'convert', 'cook', 'cool', 'copper', 'copy',
+    'coral', 'core', 'corn', 'corner', 'correct', 'cost', 'cotton', 'couch', 'count', 'country',
+    'couple', 'course', 'court', 'cover', 'cow', 'crack', 'cradle', 'craft', 'cram', 'crane',
+    'crash', 'crate', 'crawl', 'craze', 'crazy', 'cream', 'credit', 'creek', 'creep', 'crest',
+    'crew', 'crib', 'cricket', 'crime', 'crisp', 'critic', 'crop', 'cross', 'crowd', 'crown',
+    'crude', 'cruel', 'cruise', 'crumble', 'crunch', 'crush', 'crust', 'crystal', 'cube', 'cuff',
+    'culture', 'cup', 'curb', 'cure', 'curl', 'current', 'curtain', 'curve', 'custom', 'cute',
+    'cycle', 'dad', 'daily', 'dairy', 'damage', 'damp', 'dance', 'danger', 'dare', 'dark', 'dash',
+    'data',
+  ];
+  const WORD_SET = new Set(WORDS);
+
   function normalizeMnemonic(m) {
     const parts = String(m || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (parts.length < 12) throw new Error('Recovery phrase must contain at least 12 words.');
+    if (parts.some(w => !WORD_SET.has(w))) throw new Error('Recovery phrase contains a word that is not in the wordlist.');
     return parts.join(' ');
+  }
+
+  function generateMnemonic12() {
+    const limit = Math.floor(0x100000000 / WORDS.length) * WORDS.length;
+    const buf = new Uint32Array(1), out = [];
+    while (out.length < 12) {
+      crypto.getRandomValues(buf);
+      if (buf[0] < limit) out.push(WORDS[buf[0] % WORDS.length]);
+    }
+    return out.join(' ');
   }
 
   async function deriveSubWallet(mnemonic, accountIndex) {
@@ -507,7 +546,7 @@ namespace MimzChainWeb
     return tx;
   }
 
-  root.MimzHD = { deriveSubWallet, normalizeMnemonic, signTx, canonicalPayload, buildSignedTransfer, buildSignedSwap, signMessage, buildFeePair, buildSignedLimit, buildSignedLiqAdd, buildSignedTokenTx };
+  root.MimzHD = { deriveSubWallet, normalizeMnemonic, generateMnemonic12, signTx, canonicalPayload, buildSignedTransfer, buildSignedSwap, signMessage, buildFeePair, buildSignedLimit, buildSignedLiqAdd, buildSignedTokenTx };
   if (typeof module !== 'undefined') module.exports = root.MimzHD;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
@@ -588,10 +627,8 @@ function showView(id) {
 }
 function setStatus(msg, ok = true) { appStatus.textContent = msg; appStatus.className = 'status ' + (ok ? 'ok' : 'err'); }
 
-async function startCreate() {
-  const res = await fetch('/api/hd/create', { method:'POST' });
-  const w = await res.json();
-  tempNewSeed = w.mnemonic;
+function startCreate() {
+  tempNewSeed = MimzHD.generateMnemonic12();
   newSeedText.textContent = tempNewSeed;
   createErr.textContent = '';
   showView('viewCreate');
@@ -616,10 +653,7 @@ async function finishRestore() {
   if (p1.length < 12) return fail('Password must be at least 12 characters.');
   if (p1 !== p2) return fail('Passwords do not match.');
   try {
-    const res = await fetch('/api/hd/derive', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ mnemonic: words, accountIndex: 0 }) });
-    const d = await res.json();
-    if (!res.ok) return fail(d.error || 'Recovery failed.');
-    sessionMnemonic = d.normalizedMnemonic; sessionPass = p1;
+    sessionMnemonic = MimzHD.normalizeMnemonic(words); sessionPass = p1;
     localStorage.setItem(K_VAULT, await encryptVault(sessionMnemonic, sessionPass));
   } catch (e) {
     return fail(e.message || 'Recovery failed.');
@@ -644,8 +678,8 @@ function resetLocalVault() { localStorage.removeItem(K_VAULT); showView('viewWel
 
 function renderSubBar() {
   let html = '';
-  for (let i = 0; i < subCount; i++) html += `<button class="sub-btn ${i===currentIndex?'active':''}" onclick="switchSub(${i})">Wallet ${i+1}</button>`;
-  html += `<button class="sub-btn" onclick="addSub()">+ New</button>`;
+  for (let i = 0; i < subCount; i++) html += `<button class="sub-btn ${i===currentIndex?'active':''}" data-click="switchSub" data-args="[${i}]">Wallet ${i+1}</button>`;
+  html += `<button class="sub-btn" data-click="addSub">+ New</button>`;
   subBar.innerHTML = html;
   accLabel.textContent = currentIndex === 0 ? 'Wallet 1 (Master)' : `Wallet ${currentIndex + 1} (Sub #${currentIndex})`;
 }
@@ -752,7 +786,7 @@ async function loadWalletState() {
       : t.symbol === 'USDT' ? '<img src="/assets/usdt.png" alt="USDT" width="34" height="34" style="border-radius:50%" />'
       : t.logo ? `<img src="${esc(t.logo)}" alt="${esc(t.symbol)}" width="34" height="34" style="border-radius:50%;object-fit:cover" />`
       : `<div class="tok-ico">${esc(t.symbol.slice(0,3))}</div>`;
-    const rowAttr = t.contract ? ` style="cursor:pointer" onclick="openContract('${esc(t.contract)}')"` : '';
+    const rowAttr = t.contract ? ` style="cursor:pointer" data-click="openContract" data-args="${esc(JSON.stringify([t.contract]))}"` : '';
     return `<div class="tok-row"${rowAttr}><div class="row">${icon}<div><b>${esc(t.symbol)}</b><div class="mono">${fmtPrice(pr)}</div></div></div><div style="text-align:right"><b>${bal.toFixed(4)}</b><div class="mono">$${(bal*pr).toFixed(2)}</div></div></div>`;
   }).join('');
 
@@ -768,11 +802,11 @@ async function loadWalletState() {
   const issuedSyms = walletInfo.tokens.filter(t => t.isIssuer).map(t => t.symbol);
   const myPools = walletInfo.pools.filter(p => p.userSharePct > 0 || issuedSyms.includes(p.assetA) || issuedSyms.includes(p.assetB));
   poolsLiqList.innerHTML = !myPools.length ? '<div class="mono">No liquidity positions yet. Add liquidity above!</div>' :
-    myPools.map(p => `<div class="swap-box"><b>${esc(p.pair)}</b>: ${p.reserveA} ${esc(p.assetA)} / ${p.reserveB} ${esc(p.assetB)}<div class="mono">Your Pool Share: ${p.userSharePct}%</div>${p.userSharePct > 0 ? `<div class="row" style="margin-top:6px;flex-wrap:wrap"><input id="rm_${p.pair.replace(/[^A-Za-z0-9]/g,'_')}" type="number" min="1" max="100" step="any" value="100" style="width:90px" /><span>%</span><button class="btn-red mini-btn" onclick="doRemoveLiq('${esc(p.pair)}', 'rm_${p.pair.replace(/[^A-Za-z0-9]/g,'_')}')">Withdraw</button></div>`:''}</div>`).join('');
+    myPools.map(p => `<div class="swap-box"><b>${esc(p.pair)}</b>: ${p.reserveA} ${esc(p.assetA)} / ${p.reserveB} ${esc(p.assetB)}<div class="mono">Your Pool Share: ${p.userSharePct}%</div>${p.userSharePct > 0 ? `<div class="row" style="margin-top:6px;flex-wrap:wrap"><input id="rm_${p.pair.replace(/[^A-Za-z0-9]/g,'_')}" type="number" min="1" max="100" step="any" value="100" style="width:90px" /><span>%</span><button class="btn-red mini-btn" data-click="doRemoveLiq" data-args="${esc(JSON.stringify([p.pair, 'rm_' + p.pair.replace(/[^A-Za-z0-9]/g,'_')]))}">Withdraw</button></div>`:''}</div>`).join('');
 
   openOrdersBox.innerHTML = !walletInfo.limitOrders.length ? '' :
     '<div class="mono" style="margin-bottom:4px">Your Open Limit Orders:</div>' + walletInfo.limitOrders.map(o =>
-      `<div class="swap-box row" style="justify-content:space-between"><span class="mono">${o.amountIn} ${esc(o.fromAsset)} &rarr; ${esc(o.toAsset)} @ ${o.targetRate}</span><button class="btn-red mini-btn" onclick="cancelLimit('${o.orderId}')">Cancel</button></div>`).join('');
+      `<div class="swap-box row" style="justify-content:space-between"><span class="mono">${o.amountIn} ${esc(o.fromAsset)} &rarr; ${esc(o.toAsset)} @ ${o.targetRate}</span><button class="btn-red mini-btn" data-click="cancelLimit" data-args="${esc(JSON.stringify([o.orderId]))}">Cancel</button></div>`).join('');
 
   refreshGrant();
   updateQuote();
@@ -1131,6 +1165,57 @@ async function claimGrant() {
 applyLang();
 if (localStorage.getItem(K_VAULT)) showView('viewUnlock');
 else showView('viewWelcome');
+
+// Inline on*="" handlers are blocked by the CSP (script-src nonce, no 'unsafe-inline').
+// Elements name their action in data-click / data-change / data-input / data-keydown,
+// with JSON arguments in data-args. One delegated listener runs them.
+const ACTIONS = {
+  addSub,
+  adjLimit,
+  calcLiqB,
+  cancelLimit,
+  claimGrant,
+  copyActiveAddr,
+  copyNewSeed,
+  doAddLiq,
+  doBurnSub,
+  doCreateToken,
+  doMintSub,
+  doRemoveLiq,
+  doSend,
+  doUnlock,
+  finishCreate,
+  finishRestore,
+  flipSwap,
+  importToken,
+  issueMimz,
+  lockWallet,
+  mintUsdt,
+  mintUsdtQuick,
+  openContract,
+  openSection,
+  resetLocalVault,
+  setSwapMode,
+  setSwapPct,
+  showView,
+  startCreate,
+  submitSwap,
+  switchSub,
+  toggleLang,
+  updateQuote
+};
+function runAction(el, attr) {
+  const fn = ACTIONS[el.getAttribute(attr)];
+  if (fn) fn(...JSON.parse(el.getAttribute('data-args') || '[]'));
+}
+['click', 'change', 'input'].forEach(ev => document.addEventListener(ev, e => {
+  const el = e.target.closest('[data-' + ev + ']');
+  if (el) runAction(el, 'data-' + ev);
+}));
+document.addEventListener('keydown', e => {
+  const el = e.target.closest('[data-keydown]');
+  if (el && e.key === el.getAttribute('data-key')) runAction(el, 'data-keydown');
+});
 </script>
 </body>
 </html>
