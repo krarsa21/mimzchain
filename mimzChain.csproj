@@ -5,6 +5,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Bridge.Tests/**" />
+    <Compile Remove="tools/**" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
 </Project>

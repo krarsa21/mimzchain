@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- Logic tests for the deposit watcher: a fake JSON-RPC node and an in-memory store, no database needed.
+       Run from the folder above: dotnet run (project Bridge.Tests) -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <StartupObject>BridgeTests.Program</StartupObject>
+    <BridgeSrc Condition="'$(BridgeSrc)' == ''">../Bridge</BridgeSrc>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(BridgeSrc)/*.cs" />
+    <Compile Include="Tests.cs" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
+  </ItemGroup>
+</Project>

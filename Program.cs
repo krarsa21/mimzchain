@@ -9,6 +9,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using MimzChainWeb.Bridge;
 using Npgsql;
 
 namespace MimzChainWeb
@@ -549,9 +550,22 @@ namespace MimzChainWeb
         // Public addresses only (no keys) that a client needs to build its own network-fee transactions.
         public object GetFeeAddresses() => new { validator = _validator.Address, treasury = _masterFounder.Address, ammVault = _ammVault.Address, limitEscrow = _limitEscrow.Address, networkFee = NetworkFee };
 
+        // Client-supplied transaction ids are stored on the ledger and rendered by the explorer, so their shape
+        // is enforced: the wallet and the server both generate 16 lowercase hex characters, nothing else is accepted.
+        private static readonly System.Text.RegularExpressions.Regex TxIdPattern =
+            new("^[0-9a-f]{16}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        private static void RequireWellFormed(SignedTxDto d)
+        {
+            if (!TxIdPattern.IsMatch(d.TxId ?? "")) throw new ArgumentException("Invalid transaction id.");
+            if ((d.Action ?? "").Length > 40) throw new ArgumentException("Action is too long.");
+            if ((d.Note ?? "").Length > 256) throw new ArgumentException("Note is too long.");
+        }
+
         private static MimzTransaction SignedToTx(SignedTxDto d)
         {
             if (d == null) throw new ArgumentException("Missing transaction.");
+            RequireWellFormed(d);
             return new MimzTransaction
             {
                 TxId = d.TxId ?? "", From = d.From ?? "", To = d.To ?? "", Asset = d.Asset ?? "MIMZ",
@@ -641,6 +655,7 @@ namespace MimzChainWeb
                 MimzTransaction ToTx(SignedTxDto d)
                 {
                     if (d == null) throw new ArgumentException("Missing transaction.");
+                    RequireWellFormed(d);
                     return new MimzTransaction
                     {
                         TxId = d.TxId ?? "", From = d.From ?? "", To = d.To ?? "", Asset = d.Asset ?? "MIMZ",
@@ -1739,7 +1754,6 @@ namespace MimzChainWeb
         }
     }
 
-    public record HdDeriveReq(string Mnemonic, int AccountIndex);
     public record WalletInfoReq(string Address);
     public record SignedTxDto(string TxId, string From, string To, string Asset, decimal Amount, string Action, string Note, long CreatedAt, string SenderPublicKey, string Signature);
     public record SignedTransferReq(SignedTxDto Tx, List<SignedTxDto> Fees);
@@ -1804,6 +1818,9 @@ namespace MimzChainWeb
 
             var builder = WebApplication.CreateBuilder(args);
 
+            // Bridge deposit watcher (testnet only). Registered only when MIMZ_BRIDGE_ENABLED=1.
+            builder.Services.AddBridgeWatcher();
+
             // Per-IP fixed-window limit for all API routes (uses X-Forwarded-For only from loopback).
             builder.Services.AddRateLimiter(options =>
             {
@@ -1823,6 +1840,16 @@ namespace MimzChainWeb
                             if (System.Net.IPAddress.TryParse(last, out _)) ip = last;
                         }
                     }
+                    // The public grant is the one endpoint that hands out coins, so it gets a much tighter
+                    // budget per client address than ordinary API calls.
+                    if (ctx.Request.Path.Equals("/api/grant/claim-signed", StringComparison.OrdinalIgnoreCase))
+                        return System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter("grant:" + ip, _ =>
+                            new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+                            {
+                                PermitLimit = 5,
+                                Window = TimeSpan.FromHours(1),
+                                QueueLimit = 0
+                            });
                     return System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter("api:" + ip, _ =>
                         new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
                         {
@@ -1844,6 +1871,7 @@ namespace MimzChainWeb
                 ctx.Response.Headers["X-Frame-Options"] = "DENY";
                 ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
                 ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+                ctx.Response.Headers["Strict-Transport-Security"] = "max-age=15552000";
                 await next();
             });
 
@@ -1854,24 +1882,6 @@ namespace MimzChainWeb
             app.MapGet("/api/network/fee-addresses", () => Results.Json(mimzChain.GetFeeAddresses()));
             app.MapGet("/api/explorer/home", () => Results.Json(mimzChain.GetExplorerHome()));
             app.MapGet("/api/explorer/search", (string q) => Results.Json(mimzChain.SearchExplorer(q)));
-
-            app.MapPost("/api/hd/create", () =>
-            {
-                string mnemonic = MimzWallet.GenerateMnemonic12();
-                var w = MimzWallet.DeriveSubWallet(mnemonic, 0);
-                return Results.Json(new { mnemonic, address = w.Address, accountIndex = 0 });
-            });
-
-            app.MapPost("/api/hd/derive", (HdDeriveReq req) =>
-            {
-                try
-                {
-                    string norm = MimzWallet.NormalizeMnemonic(req.Mnemonic);
-                    var w = MimzWallet.DeriveSubWallet(norm, req.AccountIndex);
-                    return Results.Json(new { normalizedMnemonic = norm, address = w.Address, accountIndex = w.AccountIndex });
-                }
-                catch { return Results.BadRequest(new { error = "Invalid recovery phrase." }); }
-            });
 
             app.MapPost("/api/wallet/info", (WalletInfoReq req) =>
             {
