@@ -74,7 +74,13 @@ namespace MimzChainWeb
         public string Signature { get; set; } = "";
 
         public string CanonicalPayload() =>
-            $"{TxId}|{From}|{To}|{Asset}|{Amount.ToString("F6", System.Globalization.CultureInfo.InvariantCulture)}|{CreatedAt}";
+            $"{TxId}|{From}|{To}|{Asset}|{Amount.ToString("F6", System.Globalization.CultureInfo.InvariantCulture)}|{Action}|{Note}|{CreatedAt}";
+
+        public static MimzTransaction CreateSystemWithId(string txId, string sourceTag, string toAddress, decimal amount, string asset, string action, string note)
+        {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            return new MimzTransaction { TxId = txId, From = sourceTag, To = toAddress, Asset = asset, Amount = amount, Action = action, Note = note, CreatedAt = now };
+        }
 
         public static MimzTransaction CreateSystem(string sourceTag, string toAddress, decimal amount, string asset, string action, string note)
         {
@@ -366,7 +372,7 @@ namespace MimzChainWeb
         };
     }
 
-    public class MimzChain
+    public class MimzChain : IBridgeLedger
     {
         private readonly object _chainLock = new();
         private readonly string _ledgerPath, _poolsPath, _secretsPath, _passphrase, _clusterKey;
@@ -374,6 +380,7 @@ namespace MimzChainWeb
         private MimzWallet _masterFounder = null!, _ammVault = null!, _limitEscrow = null!, _validator = null!;
         private SwapEngine _swapEngine = SwapEngine.CreateDefault();
         private readonly Dictionary<string, string> _knownLabels = new();
+        private readonly HashSet<string> _usedTxIds = new(StringComparer.OrdinalIgnoreCase);
         public List<MimzSuperBlock> Chain { get; } = new();
         private PgStore? _pg;
         private bool _poolsDirty, _healedDirty, _loading;
@@ -528,7 +535,7 @@ namespace MimzChainWeb
                     var tx = JsonSerializer.Deserialize<MimzTransaction>(b.Slots[i].Data);
                     if (tx == null || tx.Amount <= 0) continue;
                     string asset = string.IsNullOrEmpty(tx.Asset) ? "MIMZ" : tx.Asset;
-                    if (tx.From != "GENESIS" && tx.From != "TOKEN_MINT" && tx.From != "USDT_MINT" && tx.From != "POW_MINER" && tx.From != "MIMZ_ISSUE" && tx.From != "SYSTEM")
+                    if (tx.From != "GENESIS" && tx.From != "TOKEN_MINT" && tx.From != "USDT_MINT" && tx.From != "POW_MINER" && tx.From != "MIMZ_ISSUE" && tx.From != "SYSTEM" && tx.From != "BRIDGE_MINT")
                     {
                         if (!map.ContainsKey(tx.From)) map[tx.From] = new();
                         map[tx.From].TryAdd(asset, 0m);
@@ -550,9 +557,24 @@ namespace MimzChainWeb
         // Public addresses only (no keys) that a client needs to build its own network-fee transactions.
         public object GetFeeAddresses() => new { validator = _validator.Address, treasury = _masterFounder.Address, ammVault = _ammVault.Address, limitEscrow = _limitEscrow.Address, networkFee = NetworkFee };
 
+        // Client-supplied transaction ids are stored on the ledger and rendered by the explorer, so their shape
+        // is enforced: the wallet and the server both generate 16 lowercase hex characters, nothing else is accepted.
+        private static readonly System.Text.RegularExpressions.Regex TxIdPattern =
+            new("^[0-9a-f]{16}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        private static void RequireWellFormed(SignedTxDto d)
+        {
+            if (!TxIdPattern.IsMatch(d.TxId ?? "")) throw new ArgumentException("Invalid transaction id.");
+            if (d.Amount < 0 || d.Amount > 1_000_000_000_000m || decimal.Round(d.Amount, 6) != d.Amount)
+                throw new ArgumentException("Amount must be between 0 and 1,000,000,000,000 with at most 6 decimal places.");
+            if ((d.Action ?? "").Length > 40) throw new ArgumentException("Action is too long.");
+            if ((d.Note ?? "").Length > 256) throw new ArgumentException("Note is too long.");
+        }
+
         private static MimzTransaction SignedToTx(SignedTxDto d)
         {
             if (d == null) throw new ArgumentException("Missing transaction.");
+            RequireWellFormed(d);
             return new MimzTransaction
             {
                 TxId = d.TxId ?? "", From = d.From ?? "", To = d.To ?? "", Asset = d.Asset ?? "MIMZ",
@@ -580,8 +602,14 @@ namespace MimzChainWeb
                 if (tx.Action != "Swap") return (false, "Invalid swap action.", -1, 0m);
                 if (tx.To != _ammVault.Address) return (false, "Swap must pay the AMM vault.", -1, 0m);
                 if (tx.Asset != fromAsset) return (false, "Swap asset does not match.", -1, 0m);
-                if (tx.Note != $"{fromAsset}->{toAsset}") return (false, "Swap route does not match.", -1, 0m);
+                if (minAmountOut < 0 || decimal.Round(minAmountOut, 6) != minAmountOut)
+                    return (false, "Invalid minAmountOut precision.", -1, 0m);
+                string expectedNote = $"{fromAsset}->{toAsset}|{minAmountOut.ToString("F6", System.Globalization.CultureInfo.InvariantCulture)}";
+                if (tx.Note != expectedNote) return (false, "Swap route or slippage protection does not match signed note.", -1, 0m);
                 if (tx.Amount <= 0) return (false, "Amount must be > 0.", -1, 0m);
+
+                var (freshOk, freshErr) = ValidateFreshUniqueTxs(tx, f1, f2);
+                if (!freshOk) return (false, freshErr, -1, 0m);
 
                 foreach (var t in new[] { tx, f1, f2 })
                 {
@@ -642,6 +670,7 @@ namespace MimzChainWeb
                 MimzTransaction ToTx(SignedTxDto d)
                 {
                     if (d == null) throw new ArgumentException("Missing transaction.");
+                    RequireWellFormed(d);
                     return new MimzTransaction
                     {
                         TxId = d.TxId ?? "", From = d.From ?? "", To = d.To ?? "", Asset = d.Asset ?? "MIMZ",
@@ -658,6 +687,9 @@ namespace MimzChainWeb
                 if (!_swapEngine.Tokens.ContainsKey(tx.Asset)) return (false, $"Unknown token {tx.Asset}.", -1);
                 if (tx.Amount <= 0) return (false, "Amount must be > 0.", -1);
                 if (!Validation.IsAddress(tx.To)) return (false, "Invalid recipient MIMZ address.", -1);
+
+                var (freshOk, freshErr) = ValidateFreshUniqueTxs(tx, f1, f2);
+                if (!freshOk) return (false, freshErr, -1);
 
                 foreach (var t in new[] { tx, f1, f2 })
                 {
@@ -729,16 +761,19 @@ namespace MimzChainWeb
         }
 
         // Grant claim signed in the browser: the wallet proves ownership of its address by signing a short-lived message.
-        public static string GrantClaimPayload(string address, long createdAt) => $"GRANT|{address}|{createdAt}";
+        // The account index is part of the signed text. The grant belongs to the primary wallet (account 0) only;
+        // the server cannot derive an address's index itself, so this is the signing wallet's own declaration.
+        public static string GrantClaimPayload(string address, long createdAt, int accountIndex = 0) => $"GRANT|{address}|{createdAt}|{accountIndex}";
 
-        public (bool ok, string error, int index) ClaimGrantSigned(string address, string publicKeyHex, long createdAt, string signature)
+        public (bool ok, string error, int index) ClaimGrantSigned(string address, string publicKeyHex, long createdAt, string signature, int accountIndex)
         {
             lock (_chainLock)
             {
+                if (accountIndex != 0) return (false, "The grant is only for the primary wallet, not for sub-wallets.", -1);
                 if (!Validation.IsAddress(address)) return (false, "Invalid MIMZ address.", -1);
                 if (Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - createdAt) > 5 * 60 * 1000)
                     return (false, "The signed claim has expired. Try again.", -1);
-                if (!MimzWallet.VerifyPayload(address, publicKeyHex ?? "", GrantClaimPayload(address, createdAt), signature ?? ""))
+                if (!MimzWallet.VerifyPayload(address, publicKeyHex ?? "", GrantClaimPayload(address, createdAt, accountIndex), signature ?? ""))
                     return (false, "Invalid signature.", -1);
 
                 VerifyAndHealChainInternal();
@@ -799,6 +834,19 @@ namespace MimzChainWeb
         private static bool VerifySignedTx(MimzTransaction t) =>
             MimzWallet.VerifyPayload(t.From, t.SenderPublicKey, t.CanonicalPayload(), t.Signature);
 
+        private (bool ok, string error) ValidateFreshUniqueTxs(params MimzTransaction[] txs)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in txs)
+            {
+                if (!IsFreshSignature(t.CreatedAt))
+                    return (false, "Signed transaction has expired. Please try again.");
+                if (!seen.Add(t.TxId) || _usedTxIds.Contains(t.TxId))
+                    return (false, "Duplicate or replayed transaction id.");
+            }
+            return (true, "");
+        }
+
         // Checks a pair of signed network-fee transactions and returns them.
         private (bool ok, string error, MimzTransaction f1, MimzTransaction f2) VerifyFeePair(SignedTxDto d1, SignedTxDto d2)
         {
@@ -813,6 +861,8 @@ namespace MimzChainWeb
                 f1.Amount == half && f2.Amount == half &&
                 f1.From == f2.From;
             if (!shape) return (false, "Network fee transactions are not valid.", null!, null!);
+            var (freshOk, freshErr) = ValidateFreshUniqueTxs(f1, f2);
+            if (!freshOk) return (false, freshErr, null!, null!);
             if (!VerifySignedTx(f1) || !VerifySignedTx(f2)) return (false, "Invalid signature.", null!, null!);
             return (true, "", f1, f2);
         }
@@ -888,15 +938,25 @@ namespace MimzChainWeb
                 if (!_swapEngine.Tokens.ContainsKey(fromAsset) || !_swapEngine.Tokens.ContainsKey(toAsset)) return (false, "Unknown token.", -1);
                 if (tx.Action != "Limit Order") return (false, "Invalid limit order action.", -1);
                 if (tx.To != _limitEscrow.Address) return (false, "Limit orders must escrow to the limit account.", -1);
-                if (tx.Amount <= 0) return (false, "Amount must be > 0.", -1);
+                if (tx.Amount < 0.001m) return (false, "Minimum limit order amount is 0.001.", -1);
                 if (tx.Note != $"Escrow {req.OrderId}") return (false, "Escrow note does not match the order.", -1);
+                var (freshOk, freshErr) = ValidateFreshUniqueTxs(tx);
+                if (!freshOk) return (false, freshErr, -1);
                 if (!VerifySignedTx(tx)) return (false, "Invalid signature.", -1);
                 if (_swapEngine.LimitOrders.Any(o => o.OrderId == req.OrderId)) return (false, "Order id already used.", -1);
+                if (_swapEngine.LimitOrders.Count(o => o.OwnerAddress == tx.From && o.Status == "OPEN") >= 25)
+                    return (false, "Maximum of 25 open limit orders per address reached.", -1);
+                var (feesOk, feesErr, feeTxs) = ReadSignedFeePair(tx.From, req.Fees);
+                if (!feesOk) return (false, feesErr, -1);
+                if (feeTxs.Any(f => f.TxId == tx.TxId)) return (false, "Duplicate transaction id.", -1);
 
                 VerifyAndHealChainInternal();
                 var map = ComputeAllBalancesInternal();
                 decimal bal = map.TryGetValue(tx.From, out var ua) && ua.TryGetValue(fromAsset, out var v) ? v : 0m;
                 if (bal < tx.Amount) return (false, $"Insufficient {fromAsset} ({bal:N4} available).", -1);
+                decimal mimzBal = map.TryGetValue(tx.From, out var um) && um.TryGetValue("MIMZ", out var mv) ? mv : 0m;
+                decimal mimzNeeded = NetworkFee + (fromAsset == "MIMZ" ? tx.Amount : 0m);
+                if (mimzBal < mimzNeeded) return (false, $"Need {NetworkFee} MIMZ network fee (have {mimzBal:N4}).", -1);
 
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 decimal minOut = Math.Floor(tx.Amount * req.TargetRate * 100_000_000m) / 100_000_000m;
@@ -909,6 +969,7 @@ namespace MimzChainWeb
                 _swapEngine.LimitOrders.Add(order);
 
                 var txs = new List<MimzTransaction> { tx };
+                txs.AddRange(feeTxs);
                 MatchLimitOrdersInternal(txs);
                 SavePoolsInternal();
 
@@ -960,6 +1021,10 @@ namespace MimzChainWeb
                 if (t1.Action != "Add Liquidity" || t2.Action != "Add Liquidity") return (false, "Invalid liquidity action.", -1);
                 if (t1.To != _ammVault.Address || t2.To != _ammVault.Address) return (false, "Deposits must go to the AMM vault.", -1);
                 if (t1.From != user || t2.From != user) return (false, "All transactions must come from the same sender.", -1);
+                var (freshLiqOk, freshLiqErr) = ValidateFreshUniqueTxs(t1, t2);
+                if (!freshLiqOk) return (false, freshLiqErr, -1);
+                if (new[] { t1.TxId, t2.TxId, fees.f1.TxId, fees.f2.TxId }.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 4)
+                    return (false, "Duplicate transaction ids in request.", -1);
                 if (!VerifySignedTx(t1) || !VerifySignedTx(t2)) return (false, "Invalid signature.", -1);
                 if (t1.Asset != req.AssetA || t1.Amount != req.AmountA) return (false, "Deposit does not match the request.", -1);
 
@@ -1034,25 +1099,36 @@ namespace MimzChainWeb
         }
 
         // Master Founder issuance of MIMZ, capped at MimzTotalSupplyCap in total.
-        // Authorization: the caller must supply the Master Founder's private key; its derived
-        // address must equal the master address. The check is done at API level only (no signature is stored).
+        // Authorization: the request is signed in the browser by the Master Founder wallet (the private key
+        // never leaves the page). The server checks that the address is the master address and that the
+        // signature verifies for it (see VerifyAdminSignature). No key is sent or stored.
         private const decimal MimzTotalSupplyCap = 100_000_000_000m;
 
         // ---- Browser-signed Master Founder actions: USDT mint, MIMZ issue (no private key sent) ----
         public static string AdminPayload(string action, string address, decimal amount, long createdAt) => $"ADMIN|{action}|{address}|{amount:F6}|{createdAt}";
 
-        // Each signature is accepted once; a replayed request is refused while its timestamp is fresh.
-        private readonly Dictionary<string, long> _usedAdminSigs = new();
+        // SHA-256 (lowercase hex) of the trimmed note. It is part of the signed action name for ISSUE_MIMZ,
+        // so the memo written to the ledger cannot be changed after the wallet signed the request.
+        public static string NoteDigest(string? note) =>
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes((note ?? "").Trim()))).ToLowerInvariant();
+
+        // Replay protection is keyed on the signed payload, not on the signature text: an ECDSA signature can be
+        // re-encoded into another valid one for the same payload, so the payload is what must be single-use.
+        // Requests signed before this process started are refused, so a restart cannot reopen the 5-minute window.
+        private readonly Dictionary<string, long> _usedAdminPayloads = new();
+        private static readonly long _adminSigNotBefore = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         private bool VerifyAdminSignature(string action, string address, decimal amount, long createdAt, string publicKeyHex, string signature)
         {
             if (!IsFreshSignature(createdAt)) return false;
-            if (!MimzWallet.VerifyPayload(address, publicKeyHex ?? "", AdminPayload(action, address, amount, createdAt), signature ?? "")) return false;
+            if (createdAt < _adminSigNotBefore) return false;
+            string payload = AdminPayload(action, address, amount, createdAt);
+            if (!MimzWallet.VerifyPayload(address, publicKeyHex ?? "", payload, signature ?? "")) return false;
 
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            foreach (var old in _usedAdminSigs.Where(kv => now - kv.Value > 10 * 60 * 1000).Select(kv => kv.Key).ToList())
-                _usedAdminSigs.Remove(old);
-            return _usedAdminSigs.TryAdd(signature ?? "", createdAt);
+            foreach (var old in _usedAdminPayloads.Where(kv => now - kv.Value > 10 * 60 * 1000).Select(kv => kv.Key).ToList())
+                _usedAdminPayloads.Remove(old);
+            return _usedAdminPayloads.TryAdd(payload, createdAt);
         }
 
         public (bool ok, string error, int index) MintUsdtSigned(string address, string publicKeyHex, long createdAt, string signature, decimal amount)
@@ -1075,6 +1151,82 @@ namespace MimzChainWeb
             }
         }
 
+        // ───────────── bridge: MUSDT (USDT held by the bridge on BNB testnet) ─────────────
+        public void EnableBridgeAsset()
+        {
+            lock (_chainLock)
+            {
+                if (_swapEngine.Tokens.TryGetValue(BridgeOptions.MintedAsset, out var existing))
+                {
+                    if (existing.CreatorAddress != "BRIDGE")
+                        throw new InvalidOperationException($"The symbol {BridgeOptions.MintedAsset} is already used by a user token and cannot be the bridge asset.");
+                    return;
+                }
+                _swapEngine.Tokens[BridgeOptions.MintedAsset] = new TokenInfo
+                {
+                    Symbol = BridgeOptions.MintedAsset,
+                    Name = "Bridged USDT (BNB testnet)",
+                    TotalSupply = 0m,
+                    CreatorAddress = "BRIDGE",
+                    CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                };
+                SavePoolsInternal();
+                FlushPoolsIfDirty();
+            }
+        }
+
+        public static string BridgeMintTxId(string depositKey) => CryptoHelper.Sha256Hex("bridge-mint|" + depositKey)[..16];
+
+        private bool TxIdExistsInternal(string txId)
+        {
+            if (_usedTxIds.Contains(txId)) return true;
+            foreach (var b in Chain)
+                for (int i = 0; i < 8; i++)
+                {
+                    if (!b.IsSlotValid(i)) continue;
+                    var tx = JsonSerializer.Deserialize<MimzTransaction>(b.Slots[i].Data);
+                    if (tx != null && tx.TxId == txId) return true;
+                }
+            return false;
+        }
+
+        BridgeMintResult IBridgeLedger.Mint(string depositKey, string owner, decimal amount, string note, decimal maxOutstanding) =>
+            MintBridgeDeposit(depositKey, owner, amount, note, maxOutstanding);
+
+        public BridgeMintResult MintBridgeDeposit(string depositKey, string owner, decimal amount, string note, decimal maxOutstanding)
+        {
+            lock (_chainLock)
+            {
+                if (string.IsNullOrWhiteSpace(depositKey) || depositKey.Length > 200) return new(false, false, false, "Invalid deposit key.", "");
+                if (!Validation.IsAddress(owner)) return new(false, false, false, "Invalid owner address.", "");
+                if (amount <= 0) return new(false, false, false, "Amount must be > 0.", "");
+                if (!_swapEngine.Tokens.TryGetValue(BridgeOptions.MintedAsset, out var token) || token.CreatorAddress != "BRIDGE")
+                    return new(false, false, false, "The bridge asset is not enabled.", "");
+
+                string id = BridgeMintTxId(depositKey);
+                if (TxIdExistsInternal(id)) return new(true, true, false, "", id);
+
+                if (token.TotalSupply + amount > maxOutstanding)
+                    return new(false, false, true, "Outstanding supply limit reached.", "");
+
+                token.TotalSupply += amount;
+                try
+                {
+                    var tx = MimzTransaction.CreateSystemWithId(id, "BRIDGE_MINT", owner, amount, BridgeOptions.MintedAsset,
+                        "Bridge Deposit", (note ?? "").Length > 200 ? note![..200] : note ?? "");
+                    SavePoolsInternal();
+                    AddBlockInternal(PadWithCheckpoints(tx), _validator.Address, 0);
+                }
+                catch
+                {
+                    token.TotalSupply -= amount;
+                    SavePoolsInternal();
+                    throw;
+                }
+                return new(true, false, false, "", id);
+            }
+        }
+
         public (bool ok, string error, int index) IssueMimzSignedByMaster(string address, string publicKeyHex, long createdAt, string signature, decimal amount, string note)
         {
             lock (_chainLock)
@@ -1082,7 +1234,7 @@ namespace MimzChainWeb
                 if (amount <= 0) return (false, "Amount must be > 0.", -1);
                 if (address != _masterFounder.Address)
                     return (false, "Only the Master Founder wallet can issue MIMZ.", -1);
-                if (!VerifyAdminSignature("ISSUE_MIMZ", address, amount, createdAt, publicKeyHex, signature))
+                if (!VerifyAdminSignature($"ISSUE_MIMZ:{NoteDigest(note)}", address, amount, createdAt, publicKeyHex, signature))
                     return (false, "Invalid or expired signature.", -1);
 
                 VerifyAndHealChainInternal();
@@ -1107,6 +1259,8 @@ namespace MimzChainWeb
             var txs = new List<MimzTransaction>();
             try { foreach (var d in fees) txs.Add(SignedToTx(d)); }
             catch (ArgumentException ex) { return (false, ex.Message, new List<MimzTransaction>()); }
+            var (freshOk, freshErr) = ValidateFreshUniqueTxs(txs.ToArray());
+            if (!freshOk) return (false, freshErr, new List<MimzTransaction>());
             if (!txs.All(t => t.From == address && VerifySignedTx(t)))
                 return (false, "Invalid fee signature.", new List<MimzTransaction>());
 
@@ -1153,6 +1307,8 @@ namespace MimzChainWeb
                 MimzTransaction feeTx;
                 try { feeTx = SignedToTx(req.Tx); }
                 catch (ArgumentException ex) { return (false, ex.Message, -1, ""); }
+                var (freshFeeOk, freshFeeErr) = ValidateFreshUniqueTxs(feeTx);
+                if (!freshFeeOk) return (false, freshFeeErr, -1, "");
                 if (feeTx.From != address || !VerifySignedTx(feeTx) || feeTx.Action != "Creation Fee" ||
                     feeTx.To != _masterFounder.Address || feeTx.Asset != "USDT" || feeTx.Amount != 10m)
                     return (false, "Creation fee transaction is not valid.", -1, "");
@@ -1226,6 +1382,8 @@ namespace MimzChainWeb
                 MimzTransaction burnTx;
                 try { burnTx = SignedToTx(req.Tx); }
                 catch (ArgumentException ex) { return (false, ex.Message, -1); }
+                var (freshBurnOk, freshBurnErr) = ValidateFreshUniqueTxs(burnTx);
+                if (!freshBurnOk) return (false, freshBurnErr, -1);
                 if (burnTx.From != address || !VerifySignedTx(burnTx) || burnTx.Action != "Burn" ||
                     burnTx.To != BurnAddress || burnTx.Asset != symbol || burnTx.Amount != req.Amount)
                     return (false, "Burn transaction is not valid.", -1);
@@ -1245,6 +1403,89 @@ namespace MimzChainWeb
                 txs.AddRange(feeTxs);
                 var block = AddBlockInternal(PadWithCheckpoints(txs.ToArray()), address, 0);
                 return (true, "", block.Index);
+            }
+        }
+
+
+        // ---- Multi-chain Bridge: Mint wrapped asset from EVM deposit & Burn for withdrawal ----
+        public (bool ok, string error, int index) BridgeMintAsset(string mimzAddress, string symbol, string name, decimal amount, string chainKey, string evmTxHash)
+        {
+            lock (_chainLock)
+            {
+                if (!Validation.IsAddress(mimzAddress)) return (false, "Invalid MIMZ address.", -1);
+                if (amount <= 0) return (false, "Amount must be > 0.", -1);
+                symbol = (symbol ?? "").Trim().ToUpperInvariant();
+                if (string.IsNullOrEmpty(symbol) || symbol == "MIMZ") return (false, "Invalid bridge symbol.", -1);
+
+                VerifyAndHealChainInternal();
+                if (!_swapEngine.Tokens.TryGetValue(symbol, out var tok))
+                {
+                    long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    string contract = "MCT" + CryptoHelper.Sha256Hex($"{symbol}|BRIDGE_MINT|{now}")[..36];
+                    tok = new TokenInfo
+                    {
+                        Symbol = symbol, Name = string.IsNullOrWhiteSpace(name) ? symbol : name,
+                        TotalSupply = amount, CreatorAddress = "BRIDGE_MINT", CreatedAt = now,
+                        ContractAddress = contract, IsStable = symbol == "USDT"
+                    };
+                    _swapEngine.Tokens[symbol] = tok;
+                }
+                else
+                {
+                    tok.TotalSupply += amount;
+                }
+                SavePoolsInternal();
+
+                string shortHash = evmTxHash.Length > 14 ? evmTxHash[..14] : evmTxHash;
+                var mintTx = MimzTransaction.CreateSystem("BRIDGE_MINT", mimzAddress, amount, symbol, "Bridge In", $"{chainKey}:{shortHash}");
+                var block = AddBlockInternal(PadWithCheckpoints(mintTx), mimzAddress, 0);
+                return (true, "", block.Index);
+            }
+        }
+
+        public (bool ok, string error, int index, string withdrawId) CreateBridgeWithdrawalSigned(SignedBridgeWithdrawReq req)
+        {
+            lock (_chainLock)
+            {
+                if (req?.Tx == null || req.Fees == null) return (false, "Signed burn and fee transactions are required.", -1, "");
+                MimzTransaction burnTx;
+                try { burnTx = SignedToTx(req.Tx); }
+                catch (ArgumentException ex) { return (false, ex.Message, -1, ""); }
+
+                if (burnTx.Action != "Bridge Out" || burnTx.To != BurnAddress || burnTx.Amount <= 0)
+                    return (false, "Invalid bridge withdrawal transaction.", -1, "");
+                string evmRec = (req.EvmRecipient ?? "").Trim().ToLowerInvariant();
+                if (evmRec.Length != 42 || !evmRec.StartsWith("0x", StringComparison.Ordinal) || !evmRec[2..].All(Uri.IsHexDigit))
+                    return (false, "Invalid 0x EVM recipient address.", -1, "");
+                if (burnTx.Note != $"{req.ChainKey}|{evmRec}" && burnTx.Note != $"{BridgeOptions.ChainKey}|{evmRec}")
+                    return (false, "Bridge withdrawal note mismatch.", -1, "");
+
+                var (freshOk, freshErr) = ValidateFreshUniqueTxs(burnTx);
+                if (!freshOk) return (false, freshErr, -1, "");
+                if (!VerifySignedTx(burnTx)) return (false, "Invalid signature.", -1, "");
+
+                var (feesOk, feesErr, feeTxs) = ReadSignedFeePair(burnTx.From, req.Fees);
+                if (!feesOk) return (false, feesErr, -1, "");
+                if (feeTxs.Any(f => f.TxId == burnTx.TxId)) return (false, "Duplicate transaction id.", -1, "");
+
+                VerifyAndHealChainInternal();
+                var map = ComputeAllBalancesInternal();
+                decimal bal = map.TryGetValue(burnTx.From, out var ua) && ua.TryGetValue(burnTx.Asset, out var v) ? v : 0m;
+                if (bal < burnTx.Amount) return (false, $"Insufficient {burnTx.Asset} balance.", -1, "");
+                decimal mimzBal = map.TryGetValue(burnTx.From, out var um) && um.TryGetValue("MIMZ", out var mv) ? mv : 0m;
+                if (mimzBal < NetworkFee) return (false, $"Need {NetworkFee} MIMZ network fee.", -1, "");
+
+                if (_swapEngine.Tokens.TryGetValue(burnTx.Asset, out var tok) && burnTx.Asset != "MIMZ")
+                {
+                    tok.TotalSupply = Math.Max(0m, tok.TotalSupply - burnTx.Amount);
+                    SavePoolsInternal();
+                }
+
+                var txs = new List<MimzTransaction> { burnTx };
+                txs.AddRange(feeTxs);
+                var block = AddBlockInternal(PadWithCheckpoints(txs.ToArray()), burnTx.From, 0);
+                string withdrawId = "0x" + CryptoHelper.Sha256Hex($"{burnTx.TxId}|{req.ChainKey}|{evmRec}|{block.Index}");
+                return (true, "", block.Index, withdrawId);
             }
         }
 
@@ -1372,7 +1613,8 @@ namespace MimzChainWeb
             lock (_chainLock)
             {
                 q = (q ?? "").Trim();
-                if (q.StartsWith("#")) q = q[1..];
+                if (q.StartsWith("#")) q = q[1..].Trim();
+                if (string.IsNullOrEmpty(q)) return new { kind = "not_found" };
 
                 MimzSuperBlock? blk = int.TryParse(q, out int bIdx) && bIdx >= 0 && bIdx < Chain.Count
                     ? Chain[bIdx]
@@ -1457,7 +1699,7 @@ namespace MimzChainWeb
                     };
                 }
 
-                if (q.StartsWith("MIMZ", StringComparison.OrdinalIgnoreCase) || q is "GENESIS" or "TOKEN_MINT" or "USDT_MINT" or "POW_MINER" or "MIMZ_ISSUE")
+                if (q.StartsWith("MIMZ", StringComparison.OrdinalIgnoreCase) || q is "GENESIS" or "TOKEN_MINT" or "USDT_MINT" or "POW_MINER" or "MIMZ_ISSUE" or "BRIDGE_MINT")
                 {
                     var allBals = ComputeAllBalancesInternal();
                     var addrBals = allBals.TryGetValue(q, out var ab) ? ab : new Dictionary<string, decimal>();
@@ -1553,6 +1795,7 @@ namespace MimzChainWeb
             string prevRoot = Chain.Count == 0 ? new string('0', 64) : Chain[^1].DataRoot;
             var block = new MimzSuperBlock(Chain.Count, prevRoot, txs, miner, nonce, _nodeKeys, _clusterKey, OnBlockHealed);
             Chain.Add(block);
+            IndexBlockTxIds(block);
             SaveToDiskInternal();
             return block;
         }
@@ -1610,14 +1853,34 @@ namespace MimzChainWeb
             Console.WriteLine($"PostgreSQL import verified: {source.Count} blocks.");
         }
 
+        private void IndexBlockTxIds(MimzSuperBlock block)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                if (!block.IsSlotValid(i)) continue;
+                try
+                {
+                    var tx = JsonSerializer.Deserialize<MimzTransaction>(block.Slots[i].Data);
+                    if (tx != null && !string.IsNullOrEmpty(tx.TxId)) _usedTxIds.Add(tx.TxId);
+                }
+                catch { }
+            }
+        }
+
         private void LoadFromDiskInternal()
         {
             Chain.Clear();
+            _usedTxIds.Clear();
             var dtos = _pg != null ? _pg.LoadBlocks() : (JsonSerializer.Deserialize<List<SuperBlockDto>>(File.ReadAllText(_ledgerPath, Encoding.UTF8)) ?? new());
             _loading = true;
             try
             {
-                foreach (var dto in dtos) Chain.Add(MimzSuperBlock.FromDto(dto, _nodeKeys, _clusterKey, OnBlockHealed));
+                foreach (var dto in dtos)
+                {
+                    var blk = MimzSuperBlock.FromDto(dto, _nodeKeys, _clusterKey, OnBlockHealed);
+                    Chain.Add(blk);
+                    IndexBlockTxIds(blk);
+                }
             }
             finally { _loading = false; }
             _persistedCount = Chain.Count;
@@ -1745,13 +2008,14 @@ namespace MimzChainWeb
     public record SignedTransferReq(SignedTxDto Tx, List<SignedTxDto> Fees);
     public record SignedSwapReq(SignedTxDto Tx, List<SignedTxDto> Fees, string FromAsset, string ToAsset, decimal MinAmountOut = 0m);
     public record SignedFeeRemoveReq(SignedTxDto Fee1, SignedTxDto Fee2, string PairKey, decimal Pct);
-    public record SignedLimitReq(SignedTxDto Tx, string OrderId, string ToAsset, decimal TargetRate, int ExpiresInHours = 168);
+    public record SignedLimitReq(SignedTxDto Tx, List<SignedTxDto>? Fees, string OrderId, string ToAsset, decimal TargetRate, int ExpiresInHours = 168);
     public record SignedLiqAddReq(SignedTxDto Tx1, SignedTxDto Tx2, SignedTxDto Fee1, SignedTxDto Fee2, string AssetA, string AssetB, decimal AmountA, decimal AmountB);
     public record SignedCancelReq(string OrderId, string Address, string SenderPublicKey, long CreatedAt, string Signature);
-    public record SignedGrantReq(string Address, string SenderPublicKey, long CreatedAt, string Signature);
+    public record SignedGrantReq(string Address, string SenderPublicKey, long CreatedAt, string Signature, int AccountIndex = 0);
 
     public record SignedAdminAmountReq(string Address, string SenderPublicKey, long CreatedAt, string Signature, decimal Amount, string? Note = null);
 
+    public record SignedBridgeWithdrawReq(SignedTxDto Tx, List<SignedTxDto> Fees, string ChainKey, string EvmRecipient);
     public record SignedTokenReq(string Address, string SenderPublicKey, long CreatedAt, string Signature, string Symbol, decimal Amount, string? Name, string? LogoDataUrl, SignedTxDto? Tx, List<SignedTxDto>? Fees);
 
     public class Program
@@ -1782,6 +2046,25 @@ namespace MimzChainWeb
             }
         }
 
+        // Policy for every response. Scripts run only from this origin, from cdnjs, or from a <script> tag
+        // carrying the per-response nonce; there is no 'unsafe-inline' for scripts, so a stray inline handler
+        // or injected <script> does not run. Styles still allow inline because the pages use style="" attributes.
+        private const string CspBase =
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+        private static readonly System.Text.RegularExpressions.Regex ScriptOpenTag =
+            new(@"<script(?=[\s>])", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        // Serves one of the built-in pages: a fresh nonce goes into the CSP header and onto every <script> tag.
+        private static IResult HtmlPage(HttpContext ctx, string html)
+        {
+            string nonce = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(18));
+            ctx.Response.Headers["Content-Security-Policy"] = $"{CspBase}; script-src 'self' 'nonce-{nonce}'";
+            ctx.Response.Headers["Cache-Control"] = "no-store";
+            return Results.Content(ScriptOpenTag.Replace(html, $"<script nonce=\"{nonce}\""), "text/html; charset=utf-8");
+        }
+
         public static void Main(string[] args)
         {
             // Keys come from the deployment environment, never from source code.
@@ -1803,9 +2086,12 @@ namespace MimzChainWeb
             mimzChain.LoadOrInitialize();
 
             var builder = WebApplication.CreateBuilder(args);
+            builder.Services.AddSingleton(mimzChain);
+            if (Environment.GetEnvironmentVariable("MIMZ_BRIDGE_ENABLED") == "1")
+                mimzChain.EnableBridgeAsset();
 
-            // Bridge deposit watcher (testnet only). Registered only when MIMZ_BRIDGE_ENABLED=1.
-            builder.Services.AddBridgeWatcher();
+            // Bridge deposit watcher & minter (BNB testnet). Registered only when MIMZ_BRIDGE_ENABLED=1.
+            builder.Services.AddBridgeWatcher(mimzChain);
 
             // Per-IP fixed-window limit for all API routes (uses X-Forwarded-For only from loopback).
             builder.Services.AddRateLimiter(options =>
@@ -1826,6 +2112,16 @@ namespace MimzChainWeb
                             if (System.Net.IPAddress.TryParse(last, out _)) ip = last;
                         }
                     }
+                    // The public grant is the one endpoint that hands out coins, so it gets a much tighter
+                    // budget per client address than ordinary API calls.
+                    if (ctx.Request.Path.Equals("/api/grant/claim-signed", StringComparison.OrdinalIgnoreCase))
+                        return System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter("grant:" + ip, _ =>
+                            new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+                            {
+                                PermitLimit = 2,
+                                Window = TimeSpan.FromHours(1),
+                                QueueLimit = 0
+                            });
                     return System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter("api:" + ip, _ =>
                         new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
                         {
@@ -1841,17 +2137,17 @@ namespace MimzChainWeb
 
             app.Use(async (ctx, next) =>
             {
-                ctx.Response.Headers["Content-Security-Policy"] =
-                    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; " +
-                    "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+                // Default for API responses and assets; the two HTML pages replace it with a nonce version (HtmlPage).
+                ctx.Response.Headers["Content-Security-Policy"] = CspBase + "; script-src 'self'";
                 ctx.Response.Headers["X-Frame-Options"] = "DENY";
                 ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
                 ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+                ctx.Response.Headers["Strict-Transport-Security"] = "max-age=15552000";
                 await next();
             });
 
-            app.MapGet("/", () => Results.Content(ExplorerUi.Html, "text/html; charset=utf-8"));
-            app.MapGet("/wallet", () => Results.Content(WalletUi.Html, "text/html; charset=utf-8"));
+            app.MapGet("/", (HttpContext ctx) => HtmlPage(ctx, ExplorerUi.Html));
+            app.MapGet("/wallet", (HttpContext ctx) => HtmlPage(ctx, WalletUi.Html));
             app.MapGet("/assets/mimz.png", () => Results.Bytes(Convert.FromBase64String(Logos.MimzPngBase64), "image/png"));
             app.MapGet("/assets/usdt.png", () => Results.Bytes(Convert.FromBase64String(Logos.UsdtPngBase64), "image/png"));
             app.MapGet("/api/network/fee-addresses", () => Results.Json(mimzChain.GetFeeAddresses()));
@@ -1950,10 +2246,13 @@ namespace MimzChainWeb
 
             app.MapPost("/api/grant/claim-signed", (SignedGrantReq req) =>
             {
-                var (ok, err, idx) = mimzChain.ClaimGrantSigned(req.Address, req.SenderPublicKey, req.CreatedAt, req.Signature);
+                var (ok, err, idx) = mimzChain.ClaimGrantSigned(req.Address, req.SenderPublicKey, req.CreatedAt, req.Signature, req.AccountIndex);
                 return ok ? Results.Json(new { index = idx }) : Results.BadRequest(new { error = err });
             });
 
+
+
+            app.MapBridgeEndpoints();   // no-op unless MIMZ_BRIDGE_ENABLED=1
 
             string? envPort = Environment.GetEnvironmentVariable("SERVER_PORT");
             string port = string.IsNullOrWhiteSpace(envPort) ? "9440" : envPort.Trim();

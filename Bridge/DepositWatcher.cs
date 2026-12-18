@@ -4,17 +4,19 @@ using System.Numerics;
 namespace MimzChainWeb.Bridge;
 
 /// <summary>
-/// Scans the configured EVM chain for ERC-20 Transfer logs sent to watched deposit addresses,
-/// records them as pending, and marks them confirmed once they have enough confirmations.
+/// Scans the configured EVM chain for ERC-20 Transfer logs sent to watched deposit addresses.
+/// It only looks at blocks that already have the required confirmations, so a transfer that a reorg
+/// removes from the chain is never recorded in the first place.
 /// Runs in the background. A failure here is logged and retried; it never stops the web app.
 /// </summary>
 public sealed class DepositWatcher(
     BridgeOptions options,
     EvmRpc rpc,
-    DepositStore store,
+    IDepositStore store,
     ILogger<DepositWatcher> log) : BackgroundService
 {
     public const int ChunkBlocks = 500;
+    public const int MaxTopicsPerQuery = 100;
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(15);
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -69,23 +71,30 @@ public sealed class DepositWatcher(
         }
     }
 
-    /// <summary>One pass: scan new block range in chunks, record deposits, advance cursor, then confirm.</summary>
+    /// <summary>One pass: scan the newly confirmed block range in chunks and record the deposits found.</summary>
     public async Task ScanOnceAsync(CancellationToken ct)
     {
         long head = await rpc.GetBlockNumberAsync(ct);
+        // Only blocks with `Confirmations` blocks on top of them are considered final enough to credit.
+        long safeHead = head - options.Confirmations;
         long cursor = await store.GetCursorAsync(BridgeOptions.ChainKey, ct) ?? options.StartBlock - 1;
 
         List<string> watched = await store.GetWatchedAddressesAsync(BridgeOptions.ChainKey, ct);
         var watchedSet = new HashSet<string>(watched, StringComparer.Ordinal);
-        List<string> topics = watched.Select(PadAddressTopic).ToList();
+        if (watched.Count == 0)
+        {
+            if (safeHead > cursor) await store.SetCursorAsync(BridgeOptions.ChainKey, safeHead, ct);
+            return;
+        }
+        List<string[]> topicBatches = watched.Select(PadAddressTopic).Chunk(MaxTopicsPerQuery).ToList();
 
         int recorded = 0;
         long from = cursor + 1;
-        while (from <= head)
+        while (from <= safeHead)
         {
-            long to = Math.Min(from + ChunkBlocks - 1, head);
+            long to = Math.Min(from + ChunkBlocks - 1, safeHead);
 
-            if (topics.Count > 0)
+            foreach (string[] topics in topicBatches)
             {
                 List<RawLog> logs = await rpc.GetTransferLogsAsync(from, to, topics, ct);
                 foreach (RawLog entry in logs)
@@ -101,10 +110,8 @@ public sealed class DepositWatcher(
             from = to + 1;
         }
 
-        int confirmed = await store.ConfirmUpToAsync(BridgeOptions.ChainKey, head - options.Confirmations, ct);
-
-        if (recorded > 0 || confirmed > 0)
-            log.LogInformation("bridge: {Recorded} new deposit(s) recorded, {Confirmed} confirmed.", recorded, confirmed);
+        if (recorded > 0)
+            log.LogInformation("bridge: {Recorded} new confirmed deposit(s) recorded.", recorded);
     }
 
     private async Task<bool> RecordAsync(RawLog entry, HashSet<string> watchedSet, CancellationToken ct)
@@ -123,11 +130,15 @@ public sealed class DepositWatcher(
         string amount = BigInteger.Parse("0" + entry.Data[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture)
             .ToString(CultureInfo.InvariantCulture);
 
-        return await store.InsertPendingAsync(
+        if (entry.BlockHash.Length != 66 || !entry.BlockHash.StartsWith("0x", StringComparison.Ordinal))
+            throw new FormatException($"Transfer log without a block hash in tx {entry.TransactionHash}.");
+
+        return await store.InsertConfirmedAsync(
             BridgeOptions.ChainKey,
             entry.TransactionHash.ToLowerInvariant(),
             (int)EvmRpc.ParseHex(entry.LogIndex),
             EvmRpc.ParseHex(entry.BlockNumber),
+            entry.BlockHash.ToLowerInvariant(),
             options.TokenContract,
             to,
             amount,
@@ -140,17 +151,19 @@ public sealed class DepositWatcher(
 
 public static class BridgeServiceExtensions
 {
-    /// <summary>Registers the deposit watcher only when MIMZ_BRIDGE_ENABLED=1.</summary>
-    public static IServiceCollection AddBridgeWatcher(this IServiceCollection services)
+    /// <summary>Registers the watcher and the minter only when MIMZ_BRIDGE_ENABLED=1.</summary>
+    public static IServiceCollection AddBridgeWatcher(this IServiceCollection services, IBridgeLedger ledger)
     {
         BridgeOptions? options = BridgeOptions.FromEnvironment();
         if (options is null)
             return services;
 
         services.AddSingleton(options);
-        services.AddHttpClient<EvmRpc>();
-        services.AddSingleton<DepositStore>();
+        services.AddSingleton(ledger);
+        services.AddHttpClient<EvmRpc>(client => client.Timeout = TimeSpan.FromSeconds(20));
+        services.AddSingleton<IDepositStore, DepositStore>();
         services.AddHostedService<DepositWatcher>();
+        services.AddHostedService<DepositMinter>();
         return services;
     }
 }

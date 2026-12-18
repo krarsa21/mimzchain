@@ -896,6 +896,9 @@ function renderSwapChart(pool, f, t) {
   chartSvg.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:110px">${shapes}</svg>`;
 }
 
+function clearSwapFields() {
+  swapAmt.value = ''; swapOutPreview.value = '0'; quoteDetails.textContent = 'Enter amount.';
+}
 async function submitSwap() {
   try {
     if (!sessionMnemonic) { setStatus('Unlock the wallet first.', false); return; }
@@ -909,6 +912,7 @@ async function submitSwap() {
       const res = await fetch('/api/swap/execute-signed', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ tx, fees, fromAsset: swapFrom.value, toAsset: swapTo.value, minAmountOut: Math.max(0, Number(swapOutPreview.value) * (1 - Number(slippage.value) / 100)) }) });
       const d = await res.json();
       if (!res.ok) { setStatus(d.error, false); return; }
+      clearSwapFields();
       await loadWalletState(); setStatus(`Swapped -> ${d.amountOut} ${swapTo.value} in SuperBlock #${d.index}!`);
     } else {
       const outPerIn = Number(swapOutPreview.value) / Number(swapAmt.value);
@@ -918,6 +922,7 @@ async function submitSwap() {
       const res = await fetch('/api/swap/limit-signed', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ tx, orderId, toAsset: swapTo.value, targetRate: Number(limitRateInput.value), expiresInHours: Number(limitExpiryHours.value || 168) }) });
       const d = await res.json();
       if (!res.ok) { setStatus(d.error, false); return; }
+      clearSwapFields();
       await loadWalletState();
       const stillOpen = (walletInfo.limitOrders || []).some(o => o.orderId === orderId);
       setStatus(stillOpen ? `Limit order placed in SuperBlock #${d.index}. It stays open until the target rate is reached.` : `Limit order executed immediately in SuperBlock #${d.index}.`);
@@ -954,6 +959,7 @@ async function doSend() {
     const res = await fetch('/api/wallet/transfer-signed', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ tx, fees }) });
     const d = await res.json();
     if (!res.ok) { setStatus(d.error, false); return; }
+    sendTo.value = ''; sendAmt.value = '';
     await loadWalletState(); setStatus(`Sent ${amount} ${asset} in SuperBlock #${d.index}!`);
   } catch (e) {
     setStatus(e.message || 'Transfer failed.', false);
@@ -1049,6 +1055,7 @@ async function doAddLiq() {
     const res = await fetch('/api/liquidity/add-signed', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ tx1, tx2, fee1: fees[0], fee2: fees[1], assetA, assetB, amountA, amountB: q.amountB }) });
     const d = await res.json();
     if (!res.ok) { setStatus(d.error, false); return; }
+    liqAmtA.value = ''; liqAmtB.value = '';
     await loadWalletState(); setStatus(`Added liquidity in SuperBlock #${d.index}!`);
   } catch (e) {
     setStatus(e.message || 'Add liquidity failed.', false);
@@ -1138,7 +1145,7 @@ async function refreshGrant() {
   try {
     const s = await (await fetch('/api/grant/status')).json();
     grantStatus.textContent = `${s.granted.toLocaleString('en-US')} of ${s.limit.toLocaleString('en-US')} (${s.remaining.toLocaleString('en-US')} left)`;
-    grantBtn.disabled = s.remaining <= 0;
+    grantBtn.disabled = s.remaining <= 0 || currentIndex !== 0;
   } catch {}
 }
 
@@ -1146,6 +1153,7 @@ async function claimGrant() {
   grantBtn.disabled = true;
   try {
     if (!sessionMnemonic) { setStatus('Unlock the wallet first.', false); return; }
+    if (currentIndex !== 0) { setStatus('The grant is only for the main wallet (Wallet 1).', false); return; }
     const wallet = await MimzHD.deriveSubWallet(sessionMnemonic, currentIndex);
     const createdAt = Date.now();
     const signature = await MimzHD.signMessage(wallet, `GRANT|${wallet.address}|${createdAt}`);

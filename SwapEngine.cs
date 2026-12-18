@@ -58,6 +58,8 @@ namespace MimzChainWeb
 
     public class LiquidityPool
     {
+        private const decimal MaxPoolAmount = 1_000_000_000_000m;
+        private const decimal MinInitialShares = 0.001m;
         public string Pair { get; set; } = "";
         public string AssetA { get; set; } = "";
         public string AssetB { get; set; } = "";
@@ -71,10 +73,12 @@ namespace MimzChainWeb
         public decimal AddLiquidity(string provider, decimal amountA, decimal amountB)
         {
             if (amountA <= 0 || amountB <= 0) throw new ArgumentException("Liquidity amounts must be > 0.");
+            if (amountA > MaxPoolAmount || amountB > MaxPoolAmount) throw new ArgumentException("Liquidity amount exceeds limit.");
             decimal mintedShares;
             if (ReserveA == 0 || ReserveB == 0 || TotalLpShares == 0)
             {
-                mintedShares = (decimal)Math.Sqrt((double)(amountA * amountB));
+                mintedShares = (decimal)Math.Sqrt((double)amountA * (double)amountB);
+                if (mintedShares < MinInitialShares) throw new ArgumentException("Initial liquidity is too small.");
             }
             else
             {
@@ -98,8 +102,9 @@ namespace MimzChainWeb
                 throw new InvalidOperationException("No LP position found for this wallet.");
 
             decimal burn = userLp * (pct / 100m);
-            decimal outA = Math.Round(ReserveA * (burn / TotalLpShares), 6);
-            decimal outB = Math.Round(ReserveB * (burn / TotalLpShares), 6);
+            decimal outA = Math.Floor(ReserveA * (burn / TotalLpShares) * 1_000_000m) / 1_000_000m;
+            decimal outB = Math.Floor(ReserveB * (burn / TotalLpShares) * 1_000_000m) / 1_000_000m;
+            if (outA <= 0 && outB <= 0) throw new ArgumentException("Withdrawal amount is too small.");
 
             ReserveA -= outA;
             ReserveB -= outB;
@@ -114,12 +119,13 @@ namespace MimzChainWeb
         {
             if (ReserveA <= 0 || ReserveB <= 0) return;
             History.Add(new PricePoint { Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Price = Math.Round(ReserveB / ReserveA, 6) });
-            if (History.Count > 30) History.RemoveAt(0);
+            if (History.Count > 1000) History.RemoveAt(0);   // chart keeps up to 1000 price points
         }
 
         public SwapQuote Quote(string fromAsset, decimal amountIn)
         {
             if (amountIn <= 0) return new SwapQuote { Ok = false, Error = "Amount must be > 0." };
+            if (amountIn > MaxPoolAmount) return new SwapQuote { Ok = false, Error = "Amount exceeds pool limit." };
             if (ReserveA <= 0 || ReserveB <= 0) return new SwapQuote { Ok = false, Error = $"Pool {Pair} has no liquidity yet." };
 
             bool aToB = fromAsset == AssetA;
@@ -129,9 +135,10 @@ namespace MimzChainWeb
             decimal rOut = aToB ? ReserveB : ReserveA;
             string toAsset = aToB ? AssetB : AssetA;
 
-            decimal fee = Math.Round(amountIn * FeeRate, 6);
+            decimal fee = Math.Ceiling(amountIn * FeeRate * 1_000_000m) / 1_000_000m;
             decimal inNet = amountIn - fee;
-            decimal outAmt = Math.Round((rOut * inNet) / (rIn + inNet), 6);
+            if (inNet <= 0) return new SwapQuote { Ok = false, Error = "Amount is too small for swap fee." };
+            decimal outAmt = Math.Floor(((rOut * inNet) / (rIn + inNet)) * 1_000_000m) / 1_000_000m;
             if (outAmt <= 0 || outAmt >= rOut) return new SwapQuote { Ok = false, Error = "Insufficient pool liquidity." };
 
             decimal spot = rOut / rIn;

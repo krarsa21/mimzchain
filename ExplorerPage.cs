@@ -58,13 +58,13 @@ namespace MimzChainWeb
 </head>
 <body>
 <nav class="nav">
-  <div class="brand" onclick="loadHome()">
+  <div class="brand" data-click="loadHome">
     <div class="logo">M</div>
     <span>MimzScan</span>
     <span class="pill">Super Blockchain Explorer</span>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <button class="btn-ghost" onclick="loadHome()">Explorer Home</button>
+    <button class="btn-ghost" data-click="loadHome">Explorer Home</button>
     <a class="btn btn-cyan" href="/wallet">Open MIMZ Wallet &amp; Swap</a>
   </div>
 </nav>
@@ -73,8 +73,8 @@ namespace MimzChainWeb
   <div class="hero">
     <div style="font-size:1.05rem;font-weight:700">The Super Blockchain Explorer (GF(2^8) + BFT Self-Healing Network)</div>
     <div class="search-row">
-      <input id="searchInput" placeholder="Search by Address (MIMZ...) / Txn Hash / Block # / DataRoot" onkeydown="if(event.key==='Enter') doSearch()" />
-      <button class="btn-blue" onclick="doSearch()">Search</button>
+      <input id="searchInput" placeholder="Search by Address (MIMZ...) / Txn Hash / Block # / DataRoot" data-keydown="doSearch" data-key="Enter" />
+      <button class="btn-blue" data-click="doSearch">Search</button>
     </div>
   </div>
 
@@ -86,10 +86,21 @@ namespace MimzChainWeb
 </footer>
 
 <script>
-let activeAddrData = null, addrFilter = 'ALL', addrTab = 'txs', addrPage = 1, tokenView = null;
+let activeAddrData = null, addrFilter = 'ALL', addrTab = 'txs', addrPage = 1, tokenView = null, currentQuery = '', navStack = [];
 const PAGE_SIZE = 7;
 
 function copyText(txt) { navigator.clipboard.writeText(txt); }
+
+// Builds data-click / data-args attributes. The arguments are JSON-encoded and HTML-escaped, so no
+// ledger value is ever parsed as JavaScript (esc() alone does NOT protect an inline onclick="...").
+function A(action, ...args) { return `data-click="${action}" data-args="${esc(JSON.stringify(args))}"`; }
+function csvCell(v) {
+  let t = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;   // stop spreadsheet formula injection
+  return '"' + t.replace(/"/g, '""') + '"';
+}
+function setAddrTab(tab) { addrTab = tab; addrPage = 1; drawAddressView(); }
+function setAddrFilter() { addrFilter = this.value; addrPage = 1; drawAddressView(); }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
 // Addresses are only ever MIMZ + hex; anything else is never placed inside a JS string.
 function safeAddr(a) { return /^MIMZ[0-9a-f]{36}$/.test(a) ? a : ''; }
@@ -106,14 +117,28 @@ function renderSparkline(pts) {
   return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:70px"><polyline fill="none" stroke="#06b6d4" stroke-width="2.5" points="${coords}"/></svg>`;
 }
 
-async function loadHome() {
+function goBack() {
+  if (navStack.length > 0) {
+    const prev = navStack.pop();
+    if (!prev) loadHome(true);
+    else { searchInput.value = prev; doSearch(true); }
+  } else if (history.length > 1) {
+    history.back();
+  } else {
+    loadHome(true);
+  }
+}
+
+async function loadHome(fromPop = false) {
+  if (!fromPop && currentQuery) { navStack.push(currentQuery); history.pushState({ q: '' }, ''); }
+  currentQuery = '';
   const data = await (await fetch('/api/explorer/home')).json();
   mainView.innerHTML = `
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-lbl">MIMZ Price (Live Pool)</div><div class="stat-val ok">$${Number(data.mimzPriceUsd).toFixed(4)}</div><div class="mono">USDT Pegged = $1.00</div></div>
       <div class="stat-card"><div class="stat-lbl">Market Cap / Supply</div><div class="stat-val">$${Number(data.marketCapUsd).toLocaleString()}</div><div class="mono">${Number(data.mimzSupply).toLocaleString()} MIMZ</div></div>
-      <div class="stat-card"><div class="stat-lbl">Total Transactions</div><div class="stat-val">${data.totalTxs}</div><div class="mono">Across ${data.totalBlocks} SuperBlocks</div></div>
-      <div class="stat-card"><div class="stat-lbl">Latest Block &amp; Protection</div><div class="stat-val"><span class="link" onclick="openBlock(${data.latestBlockIndex})">#${data.latestBlockIndex}</span> <span class="pill">${data.allLinksValid ? 'GF(2^8) OK' : 'CHECK'}</span></div><div class="mono">Total Heals: ${data.totalHeals} | Broken Now: ${data.brokenSlotsCount}</div></div>
+      <div class="stat-card"><div class="stat-lbl">Total Transactions</div><div class="stat-val">${Number(data.totalTxs)}</div><div class="mono">Across ${Number(data.totalBlocks)} SuperBlocks</div></div>
+      <div class="stat-card"><div class="stat-lbl">Latest Block &amp; Protection</div><div class="stat-val"><span class="link" ${A('openBlock', data.latestBlockIndex)}>#${Number(data.latestBlockIndex)}</span> <span class="pill">${data.allLinksValid ? 'GF(2^8) OK' : 'CHECK'}</span></div><div class="mono">Total Heals: ${Number(data.totalHeals)} | Broken Now: ${Number(data.brokenSlotsCount)}</div></div>
     </div>
 
     <div class="panel">
@@ -130,12 +155,12 @@ async function loadHome() {
         ${data.latestBlocks.map(b => `
           <div class="list-item">
             <div>
-              <div><span class="link" onclick="openBlock(${b.index})">Block #${b.index}</span> <span class="mono">${b.ageText}</span></div>
-              <div class="mono">Miner/Source: ${b.minerOrLabel} | DataRoot: ${b.dataRoot.slice(0,12)}...</div>
+              <div><span class="link" ${A('openBlock', b.index)}>Block #${Number(b.index)}</span> <span class="mono">${esc(b.ageText)}</span></div>
+              <div class="mono">Miner/Source: ${esc(b.minerOrLabel)} | DataRoot: ${esc(b.dataRoot.slice(0,12))}...</div>
             </div>
             <div style="text-align:right">
               <span class="tag tag-act">8 slots</span>
-              <div class="mono">${b.rewardText}</div>
+              <div class="mono">${esc(b.rewardText)}</div>
             </div>
           </div>`).join('')}
       </div>
@@ -145,19 +170,25 @@ async function loadHome() {
         ${data.latestTxs.map(t => `
           <div class="list-item">
             <div style="min-width:0">
-              <div><span class="link" onclick="openTx('${t.txId}')">TX# ${t.txId}</span> <span class="mono">${t.ageText}</span></div>
-              <div class="mono">From <span class="link" onclick="openAddress('${safeAddr(t.from)}')">${esc(t.fromLabel)}</span> &rarr; To <span class="link" onclick="openAddress('${safeAddr(t.to)}')">${esc(t.toLabel)}</span></div>
+              <div><span class="link" ${A('openTx', t.txId)}>TX# ${esc(t.txId)}</span> <span class="mono">${esc(t.ageText)}</span></div>
+              <div class="mono">From <span class="link" ${A('openAddress', safeAddr(t.from))}>${esc(t.fromLabel)}</span> &rarr; To <span class="link" ${A('openAddress', safeAddr(t.to))}>${esc(t.toLabel)}</span></div>
             </div>
-            <span class="tag tag-act">${Number(t.amount).toFixed(2)} ${t.asset}</span>
+            <span class="tag tag-act">${Number(t.amount).toFixed(2)} ${esc(t.asset)}</span>
           </div>`).join('')}
       </div>
     </div>`;
 }
 
-async function doSearch() {
+async function doSearch(fromPop = false) {
   const q = searchInput.value.trim();
-  if (!q) { loadHome(); return; }
+  if (!q) { loadHome(fromPop); return; }
+  if (!fromPop && q !== currentQuery) {
+    navStack.push(currentQuery);
+    history.pushState({ q }, '');
+  }
+  currentQuery = q;
   const res = await fetch('/api/explorer/search?q=' + encodeURIComponent(q));
+  searchInput.value = '';   // the searched address / hash / contract does not stay in the box after the call
   const data = await res.json();
   if (data.kind === 'address') renderAddress(data);
   else if (data.kind === 'block') renderBlock(data.block);
@@ -171,9 +202,9 @@ function pagerHtml(total, page, fn) {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (pages <= 1) return '';
   return `<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px">
-    <button class="btn-ghost" ${page <= 1 ? 'disabled' : ''} onclick="${fn}(${page - 1})">&larr; Prev</button>
+    <button class="btn-ghost" ${page <= 1 ? 'disabled' : ''} ${A(fn, page - 1)}>&larr; Prev</button>
     <span class="mono">Page ${page} of ${pages} &middot; ${total} items</span>
-    <button class="btn-ghost" ${page >= pages ? 'disabled' : ''} onclick="${fn}(${page + 1})">Next &rarr;</button>
+    <button class="btn-ghost" ${page >= pages ? 'disabled' : ''} ${A(fn, page + 1)}>Next &rarr;</button>
   </div>`;
 }
 function pageSlice(arr, page) { return arr.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE); }
@@ -206,15 +237,15 @@ function drawTokenView() {
   const rules = t.rules || {};
   const tabs = [['overview', 'Overview'], ['transfers', 'Transfers'], ['holders', 'Holders'], ['info', 'Info'], ['contract', 'Contract']];
   const tabBar = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${tabs.map(([k, l]) =>
-    `<button class="${tokenView.tab === k ? 'btn-blue' : 'btn-ghost'}" onclick="setTokenTab('${k}')">${l}</button>`).join('')}</div>`;
+    `<button class="${tokenView.tab === k ? 'btn-blue' : 'btn-ghost'}" ${A('setTokenTab', k)}>${l}</button>`).join('')}</div>`;
 
   const transferTable = (list) => `<div class="table-wrap"><table><thead><tr><th>Transaction Hash</th><th>Action</th><th>Age</th><th>From</th><th>To</th><th>Amount</th></tr></thead><tbody>
     ${list.map(x => `<tr>
-      <td><span class="link" onclick="openTx('${esc(x.txId)}')">${esc(x.txId)}</span></td>
+      <td><span class="link" ${A('openTx', x.txId)}>${esc(x.txId)}</span></td>
       <td><span class="tag tag-act">${esc(x.action)}</span></td>
       <td class="mono">${esc(x.ageText)}</td>
-      <td><span class="link" onclick="openAddress('${esc(x.from)}')">${esc(x.from)}</span></td>
-      <td><span class="link" onclick="openAddress('${esc(x.to)}')">${esc(x.to)}</span></td>
+      <td><span class="link" ${A('openAddress', x.from)}>${esc(x.from)}</span></td>
+      <td><span class="link" ${A('openAddress', x.to)}>${esc(x.to)}</span></td>
       <td><b>${Number(x.amount).toFixed(4)} ${esc(t.symbol)}</b></td>
     </tr>`).join('')}
     </tbody></table></div>`;
@@ -231,12 +262,12 @@ function drawTokenView() {
         <div class="panel">
           <div class="stat-lbl">Total Supply</div><div class="stat-val">${Number(t.totalSupply).toLocaleString('en-US')} ${esc(t.symbol)}</div>
           <div class="stat-lbl" style="margin-top:10px">Price</div><div class="stat-val">${priceText}</div>
-          <div class="stat-lbl" style="margin-top:10px">Holders</div><div class="stat-val">${t.holders}</div>
-          <div class="stat-lbl" style="margin-top:10px">Transfers</div><div class="stat-val">${transferCount}</div>
+          <div class="stat-lbl" style="margin-top:10px">Holders</div><div class="stat-val">${Number(t.holders)}</div>
+          <div class="stat-lbl" style="margin-top:10px">Transfers</div><div class="stat-val">${Number(transferCount)}</div>
         </div>
         <div class="panel">
-          <div class="stat-lbl">Issuer</div><div style="margin:5px 0 12px;word-break:break-all"><span class="link" onclick="openAddress('${esc(t.issuer)}')">${esc(t.issuer)}</span></div>
-          <div class="stat-lbl">Contract</div><div class="mono" style="margin-top:5px;word-break:break-all">${esc(t.contract)} <button class="btn-ghost" style="padding:3px 8px;font-size:0.72rem" onclick="copyText('${esc(t.contract)}')">Copy</button></div>
+          <div class="stat-lbl">Issuer</div><div style="margin:5px 0 12px;word-break:break-all"><span class="link" ${A('openAddress', t.issuer)}>${esc(t.issuer)}</span></div>
+          <div class="stat-lbl">Contract</div><div class="mono" style="margin-top:5px;word-break:break-all">${esc(t.contract)} <button class="btn-ghost" style="padding:3px 8px;font-size:0.72rem" ${A('copyText', t.contract)}>Copy</button></div>
           <div class="stat-lbl" style="margin-top:12px">Rules</div>${ruleLines}
         </div>
       </div>
@@ -248,7 +279,7 @@ function drawTokenView() {
     const pages = Math.max(1, Math.ceil(transfers.length / PAGE_SIZE));
     if (tokenView.page > pages) tokenView.page = pages;
     body = `
-      <div class="mono" style="margin-bottom:8px">${transferCount} transfers${transferCount > transfers.length ? ` (latest ${transfers.length} shown)` : ''}</div>
+      <div class="mono" style="margin-bottom:8px">${Number(transferCount)} transfers${transferCount > transfers.length ? ` (latest ${transfers.length} shown)` : ''}</div>
       ${transfers.length ? transferTable(pageSlice(transfers, tokenView.page)) : '<div class="mono">No transfers yet.</div>'}
       ${pagerHtml(transfers.length, tokenView.page, 'setTokenPage')}`;
   } else if (tokenView.tab === 'holders') {
@@ -256,11 +287,11 @@ function drawTokenView() {
     if (tokenView.page > pages) tokenView.page = pages;
     const offset = (tokenView.page - 1) * PAGE_SIZE;
     body = `
-      <div class="mono" style="margin-bottom:8px">${t.holders} holders${t.holders > holders.length ? ` (top ${holders.length} shown)` : ''}</div>
+      <div class="mono" style="margin-bottom:8px">${Number(t.holders)} holders${t.holders > holders.length ? ` (top ${holders.length} shown)` : ''}</div>
       <div class="table-wrap"><table><thead><tr><th>Rank</th><th>Address</th><th>Balance</th><th>Share of Supply</th></tr></thead><tbody>
         ${pageSlice(holders, tokenView.page).map((h, i) => `<tr>
           <td>${offset + i + 1}</td>
-          <td><span class="link" onclick="openAddress('${esc(h.address)}')">${esc(h.address)}</span>${h.label ? ` <span class="pill">${esc(h.label)}</span>` : ''}</td>
+          <td><span class="link" ${A('openAddress', h.address)}>${esc(h.address)}</span>${h.label ? ` <span class="pill">${esc(h.label)}</span>` : ''}</td>
           <td><b>${Number(h.balance).toLocaleString('en-US', { maximumFractionDigits: 4 })}</b></td>
           <td>${Number(h.percent).toFixed(4)}%</td>
         </tr>`).join('')}
@@ -280,13 +311,13 @@ function drawTokenView() {
   } else {
     body = `
       <div class="stat-lbl">Contract address</div>
-      <div class="mono" style="margin:6px 0 12px;word-break:break-all">${esc(t.contract)} <button class="btn-ghost" style="padding:3px 8px;font-size:0.72rem" onclick="copyText('${esc(t.contract)}')">Copy</button></div>
+      <div class="mono" style="margin:6px 0 12px;word-break:break-all">${esc(t.contract)} <button class="btn-ghost" style="padding:3px 8px;font-size:0.72rem" ${A('copyText', t.contract)}>Copy</button></div>
       <div class="stat-lbl">Token type</div>
       <div style="margin:6px 0 12px">Sub-token recorded on the MimzChain ledger.</div>
       <div class="stat-lbl">Source code / ABI</div>
       <div style="margin:6px 0 12px">Not applicable. Sub-tokens are ledger records and have no deployed bytecode.</div>
       <div class="stat-lbl">Issuer</div>
-      <div style="margin:6px 0 12px;word-break:break-all"><span class="link" onclick="openAddress('${esc(t.issuer)}')">${esc(t.issuer)}</span></div>
+      <div style="margin:6px 0 12px;word-break:break-all"><span class="link" ${A('openAddress', t.issuer)}>${esc(t.issuer)}</span></div>
       <div class="stat-lbl">Rules</div>${ruleLines}`;
   }
 
@@ -295,7 +326,7 @@ function drawTokenView() {
       <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
         ${tokenIcon(t, 56)}
         <div><h3 style="margin:0">${esc(t.name)}</h3><div class="mono">${esc(t.symbol)} &middot; ${priceText}</div></div>
-        <button class="btn-ghost" style="margin-left:auto" onclick="loadHome()">&larr; Back to Explorer</button>
+        <button class="btn-ghost" style="margin-left:auto" data-click="goBack">&larr; Back</button>
       </div>
     </div>
     <div class="panel">${tabBar}${body}</div>`;
@@ -336,11 +367,11 @@ function drawAddressView() {
     <div class="panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div>
-          <span class="pill">${d.label}</span>
+          <span class="pill">${esc(d.label)}</span>
           <h3 style="margin:8px 0 4px 0">Address</h3>
-          <div class="mono" style="color:#93c5fd;font-size:0.86rem">${d.address} <button class="btn-ghost" style="padding:3px 8px;font-size:0.72rem" onclick="copyText('${d.address}')">Copy</button></div>
+          <div class="mono" style="color:#93c5fd;font-size:0.86rem">${esc(d.address)} <button class="btn-ghost" style="padding:3px 8px;font-size:0.72rem" ${A('copyText', d.address)}>Copy</button></div>
         </div>
-        <button class="btn-ghost" onclick="loadHome()">&larr; Back to Explorer</button>
+        <button class="btn-ghost" data-click="goBack">&larr; Back</button>
       </div>
     </div>
 
@@ -352,9 +383,9 @@ function drawAddressView() {
         <div class="stat-lbl" style="margin-top:10px">MIMZ Value</div>
         <div class="stat-val ok">$${Number(d.mimzValueUsd).toFixed(2)}</div>
         <div class="stat-lbl" style="margin-top:12px">Token Holdings</div>
-        <button class="btn-ghost" style="width:100%;text-align:left;margin-top:5px" onclick="toggleHoldings()">$${Number(d.totalTokenUsd).toFixed(2)} (${d.tokenCount} Tokens) &#9662;</button>
+        <button class="btn-ghost" style="width:100%;text-align:left;margin-top:5px" data-click="toggleHoldings">$${Number(d.totalTokenUsd).toFixed(2)} (${Number(d.tokenCount)} Tokens) &#9662;</button>
         <div class="holdings-drop" id="holdingsDrop">
-          <input id="tokSearch" placeholder="Search for Token Name..." style="width:100%;margin-bottom:8px" oninput="filterHoldings()" />
+          <input id="tokSearch" placeholder="Search for Token Name..." style="width:100%;margin-bottom:8px" data-input="filterHoldings" />
           <div id="holdingsList">${renderHoldingsRows(filteredHoldings)}</div>
         </div>
       </div>
@@ -362,47 +393,47 @@ function drawAddressView() {
       <div class="panel">
         <h3 style="margin:0 0 10px 0">More Info</h3>
         <div class="stat-lbl">Transactions Recorded</div>
-        <div style="margin:6px 0 12px 0"><b>${d.txCount}</b> total transactions</div>
+        <div style="margin:6px 0 12px 0"><b>${Number(d.txCount)}</b> total transactions</div>
         <div class="stat-lbl">Transactions Sent</div>
-        <div class="mono" style="margin:4px 0">Latest: ${d.latestSentAge}</div>
-        <div class="mono" style="margin-bottom:12px">First : ${d.firstSentAge}</div>
+        <div class="mono" style="margin:4px 0">Latest: ${esc(d.latestSentAge)}</div>
+        <div class="mono" style="margin-bottom:12px">First : ${esc(d.firstSentAge)}</div>
         <div class="stat-lbl">Funded By</div>
-        <div style="margin-top:5px"><span class="link" onclick="openAddress('${d.fundedBy}')">${d.fundedBy}</span> <span class="mono">(${d.fundedByAge})</span></div>
+        <div style="margin-top:5px"><span class="link" ${A('openAddress', d.fundedBy)}>${esc(d.fundedBy)}</span> <span class="mono">(${esc(d.fundedByAge)})</span></div>
       </div>
     </div>
 
     <div class="panel">
       <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
         <div style="display:flex;gap:6px">
-          <button class="${addrTab==='txs'?'btn-blue':'btn-ghost'}" onclick="addrTab='txs';addrPage=1;drawAddressView()">Transactions</button>
-          <button class="${addrTab==='tokens'?'btn-blue':'btn-ghost'}" onclick="addrTab='tokens';addrPage=1;drawAddressView()">Token Transfers</button>
-          <button class="${addrTab==='assets'?'btn-blue':'btn-ghost'}" onclick="addrTab='assets';addrPage=1;drawAddressView()">Assets (${d.tokenCount})</button>
+          <button class="${addrTab==='txs'?'btn-blue':'btn-ghost'}" ${A('setAddrTab','txs')}>Transactions</button>
+          <button class="${addrTab==='tokens'?'btn-blue':'btn-ghost'}" ${A('setAddrTab','tokens')}>Token Transfers</button>
+          <button class="${addrTab==='assets'?'btn-blue':'btn-ghost'}" ${A('setAddrTab','assets')}>Assets (${Number(d.tokenCount)})</button>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <select onchange="addrFilter=this.value;addrPage=1;drawAddressView()" style="padding:6px 10px">
+          <select data-change="setAddrFilter" style="padding:6px 10px">
             <option value="ALL" ${addrFilter==='ALL'?'selected':''}>Filter: ALL</option>
             <option value="IN" ${addrFilter==='IN'?'selected':''}>IN Only</option>
             <option value="OUT" ${addrFilter==='OUT'?'selected':''}>OUT Only</option>
           </select>
-          <button class="btn-cyan" onclick="downloadCsv()">Download Page Data (CSV)</button>
+          <button class="btn-cyan" data-click="downloadCsv">Download Page Data (CSV)</button>
         </div>
       </div>
 
       ${addrTab === 'assets' ? `
         <div class="table-wrap"><table><thead><tr><th>Token</th><th>Name</th><th>Balance</th><th>Price (USD)</th><th>Value (USD)</th></tr></thead><tbody>
-          ${d.holdings.map(h => `<tr><td>${h.contract ? `<span class="link" onclick="openTokenPage('${esc(h.contract)}')">` : ''}<b>${esc(h.symbol)}</b>${h.contract ? '</span>' : ''}</td><td>${esc(h.name)}</td><td>${Number(h.balance).toFixed(4)}</td><td>$${Number(h.usdPrice).toFixed(4)}</td><td class="ok">$${Number(h.usdValue).toFixed(2)}</td></tr>`).join('')}
+          ${d.holdings.map(h => `<tr><td>${h.contract ? `<span class="link" ${A('openTokenPage', h.contract)}>` : ''}<b>${esc(h.symbol)}</b>${h.contract ? '</span>' : ''}</td><td>${esc(h.name)}</td><td>${Number(h.balance).toFixed(4)}</td><td>$${Number(h.usdPrice).toFixed(4)}</td><td class="ok">$${Number(h.usdValue).toFixed(2)}</td></tr>`).join('')}
         </tbody></table></div>
       ` : `
         <div class="table-wrap"><table><thead><tr><th>Transaction Hash</th><th>Action</th><th>Age</th><th>From</th><th></th><th>To</th><th>Amount</th><th>Txn Fee</th></tr></thead><tbody>
           ${pageSlice(list, addrPage).map(t => `<tr>
-            <td><span class="link" onclick="openTx('${t.txId}')">${t.txId}</span></td>
-            <td><span class="tag tag-act">${t.action}</span></td>
-            <td class="mono">${t.ageText}</td>
-            <td><span class="link" onclick="openAddress('${t.from}')">${t.fromLabel}</span></td>
-            <td><span class="tag ${t.direction==='IN'?'tag-in':'tag-out'}">${t.direction}</span></td>
-            <td><span class="link" onclick="openAddress('${safeAddr(t.to)}')">${esc(t.toLabel)}</span></td>
-            <td><b>${Number(t.amount).toFixed(4)} ${t.asset}</b></td>
-            <td class="mono">${t.fee}</td>
+            <td><span class="link" ${A('openTx', t.txId)}>${esc(t.txId)}</span></td>
+            <td><span class="tag tag-act">${esc(t.action)}</span></td>
+            <td class="mono">${esc(t.ageText)}</td>
+            <td><span class="link" ${A('openAddress', t.from)}>${esc(t.fromLabel)}</span></td>
+            <td><span class="tag ${t.direction==='IN'?'tag-in':'tag-out'}">${esc(t.direction)}</span></td>
+            <td><span class="link" ${A('openAddress', safeAddr(t.to))}>${esc(t.toLabel)}</span></td>
+            <td><b>${Number(t.amount).toFixed(4)} ${esc(t.asset)}</b></td>
+            <td class="mono">${esc(t.fee)}</td>
           </tr>`).join('')}
         </tbody></table></div>
         ${pagerHtml(list.length, addrPage, 'setAddrPage')}
@@ -413,7 +444,7 @@ function drawAddressView() {
 function renderHoldingsRows(items) {
   if (!items.length) return '<div class="mono">No tokens held.</div>';
   return items.map(h => {
-    const clickable = h.contract ? ` style="cursor:pointer" onclick="openTokenPage('${esc(h.contract)}')"` : '';
+    const clickable = h.contract ? ` style="cursor:pointer" ${A('openTokenPage', h.contract)}` : '';
     return `<div class="list-item"${clickable}><div style="display:flex;gap:10px;align-items:center">${tokenIcon(h, 30)}<div><b>${esc(h.name)} (${esc(h.symbol)})</b><div class="mono">${Number(h.balance).toFixed(4)} ${esc(h.symbol)}</div></div></div><div style="text-align:right"><b>$${Number(h.usdValue).toFixed(2)}</b><div class="mono">@ $${Number(h.usdPrice).toFixed(4)}</div></div></div>`;
   }).join('');
 }
@@ -429,7 +460,7 @@ function filterHoldings() {
 // Exports only the rows on the page currently shown (same tab and filter).
 function downloadCsv() {
   const rows = ['TxId,Block,Action,Age,From,Direction,To,Amount,Asset'];
-  pageSlice(currentAddrList(), addrPage).forEach(t => rows.push(`${t.txId},${t.blockIndex},${t.action},"${t.ageText}",${t.from},${t.direction},${t.to},${t.amount},${t.asset}`));
+  pageSlice(currentAddrList(), addrPage).forEach(t => rows.push([t.txId, t.blockIndex, t.action, t.ageText, t.from, t.direction, t.to, t.amount, t.asset].map(csvCell).join(',')));
   const blob = new Blob([rows.join('\n')], { type:'text/csv' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${activeAddrData.address.slice(0,12)}_txs_page${addrPage}.csv`; a.click();
 }
@@ -438,25 +469,25 @@ function renderBlock(blk) {
   mainView.innerHTML = `
     <div class="panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-        <h3 style="margin:0">SuperBlock #${blk.index} <span class="pill">${blk.ageText}</span></h3>
-        <button class="btn-ghost" onclick="loadHome()">&larr; Back to Explorer</button>
+        <h3 style="margin:0">SuperBlock #${Number(blk.index)} <span class="pill">${esc(blk.ageText)}</span></h3>
+        <button class="btn-ghost" data-click="goBack">&larr; Back</button>
       </div>
-      <div class="mono" style="margin-top:10px"><b>Immutable DataRoot:</b> <span class="ok">${blk.dataRoot}</span></div>
-      <div class="mono"><b>PrevDataRoot Link :</b> ${blk.prevDataRoot} (${blk.linkValid ? '<span class="ok">Valid</span>' : '<span class="danger">Invalid</span>'})</div>
-      <div class="mono"><b>PoW Miner / Nonce :</b> ${blk.miner} | Nonce: ${blk.nonce}</div>
+      <div class="mono" style="margin-top:10px"><b>Immutable DataRoot:</b> <span class="ok">${esc(blk.dataRoot)}</span></div>
+      <div class="mono"><b>PrevDataRoot Link :</b> ${esc(blk.prevDataRoot)} (${blk.linkValid ? '<span class="ok">Valid</span>' : '<span class="danger">Invalid</span>'})</div>
+      <div class="mono"><b>PoW Miner / Nonce :</b> ${esc(blk.miner)} | Nonce: ${esc(blk.nonce)}</div>
     </div>
 
     <div class="grid-8">
       ${blk.slots.map((s, idx) => `
         <div class="node-card ${s.isValid?'healthy':'broken'}">
           <div style="display:flex;justify-content:space-between;align-items:center">
-            <b>Node #${s.slotId}</b>
+            <b>Node #${Number(s.slotId)}</b>
             <span class="tag ${s.isValid?'tag-in':'tag-out'}">${s.isValid?'HEALTHY':'COMPROMISED'}</span>
           </div>
-          <div style="background:#091020;padding:8px;border-radius:8px;font-size:0.8rem">${s.summary}</div>
-          <div class="mono">Heals: ${s.healCount} | BFT Votes: ${s.bftVotesCount}/8 | ${s.sigVerified ? 'Signed (server-held key)' : 'System'}</div>
-          <div class="mono">Hash: ${s.hash.slice(0,20)}...</div>
-          <div class="mono">ChainProof O(1): ${s.chainProof.slice(0,20)}...</div>        </div>`).join('')}
+          <div style="background:#091020;padding:8px;border-radius:8px;font-size:0.8rem">${esc(s.summary)}</div>
+          <div class="mono">Heals: ${Number(s.healCount)} | BFT Votes: ${Number(s.bftVotesCount)}/8 | ${s.sigVerified ? 'Signed (server-held key)' : 'System'}</div>
+          <div class="mono">Hash: ${esc(s.hash.slice(0,20))}...</div>
+          <div class="mono">ChainProof O(1): ${esc(s.chainProof.slice(0,20))}...</div>        </div>`).join('')}
     </div>`;
 }
 
@@ -465,24 +496,54 @@ function renderTx(tx) {
     <div class="panel">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <h3 style="margin:0">Transaction Details</h3>
-        <button class="btn-ghost" onclick="loadHome()">&larr; Back</button>
+        <button class="btn-ghost" data-click="goBack">&larr; Back</button>
       </div>
-      <div class="list-item"><span class="stat-lbl">Txn Hash</span><span class="mono">${tx.txId}</span></div>
+      <div class="list-item"><span class="stat-lbl">Txn Hash</span><span class="mono">${esc(tx.txId)}</span></div>
       <div class="list-item"><span class="stat-lbl">Status</span><span class="tag tag-in">Success (GF(2^8) Protected)</span></div>
-      <div class="list-item"><span class="stat-lbl">SuperBlock</span><span class="link" onclick="openBlock(${tx.blockIndex})">Block #${tx.blockIndex}</span></div>
-      <div class="list-item"><span class="stat-lbl">Age</span><span>${tx.ageText}</span></div>
-      <div class="list-item"><span class="stat-lbl">From</span><span class="link" onclick="openAddress('${tx.from}')">${tx.from}</span></div>
-      <div class="list-item"><span class="stat-lbl">To</span><span class="link" onclick="openAddress('${tx.to}')">${tx.to}</span></div>
-      <div class="list-item"><span class="stat-lbl">Value</span><b>${Number(tx.amount).toFixed(6)} ${tx.asset}</b></div>
-      <div class="list-item"><span class="stat-lbl">Action / Note</span><span>${tx.action} — ${tx.note}</span></div>
-      <div class="list-item"><span class="stat-lbl">ECDSA Signature</span><span class="mono">${tx.signature || 'Not user-signed (system issued by ' + tx.from + ')'}</span></div>
+      <div class="list-item"><span class="stat-lbl">SuperBlock</span><span class="link" ${A('openBlock', tx.blockIndex)}>Block #${Number(tx.blockIndex)}</span></div>
+      <div class="list-item"><span class="stat-lbl">Age</span><span>${esc(tx.ageText)}</span></div>
+      <div class="list-item"><span class="stat-lbl">From</span><span class="link" ${A('openAddress', tx.from)}>${esc(tx.from)}</span></div>
+      <div class="list-item"><span class="stat-lbl">To</span><span class="link" ${A('openAddress', tx.to)}>${esc(tx.to)}</span></div>
+      <div class="list-item"><span class="stat-lbl">Value</span><b>${Number(tx.amount).toFixed(6)} ${esc(tx.asset)}</b></div>
+      <div class="list-item"><span class="stat-lbl">Action / Note</span><span>${esc(tx.action)} — ${esc(tx.note)}</span></div>
+      <div class="list-item"><span class="stat-lbl">ECDSA Signature</span><span class="mono">${esc(tx.signature || 'Not user-signed (system issued by ' + tx.from + ')')}</span></div>
     </div>`;
 }
 
-loadHome();
+
+// Inline on*="" handlers are not used: elements name an action in data-click / data-change / data-input /
+// data-keydown (JSON arguments in data-args) and one delegated listener per event runs it from this allowlist.
+const ACTIONS = {
+  loadHome, goBack, doSearch, openBlock, openTx, openAddress, openTokenPage, copyText, setTokenTab, setTokenPage,
+  setAddrPage, setAddrTab, setAddrFilter, toggleHoldings, filterHoldings, downloadCsv
+};
+function runAction(el, attr) {
+  const fn = ACTIONS[el.getAttribute(attr)];
+  if (fn) fn.apply(el, JSON.parse(el.getAttribute('data-args') || '[]'));
+}
+['click', 'change', 'input'].forEach(ev => document.addEventListener(ev, e => {
+  const el = e.target.closest('[data-' + ev + ']');
+  if (el) runAction(el, 'data-' + ev);
+}));
+document.addEventListener('keydown', e => {
+  const el = e.target.closest('[data-keydown]');
+  if (el && e.key === el.getAttribute('data-key')) runAction(el, 'data-keydown');
+});
+
+history.replaceState({ q: '' }, '');
+window.addEventListener('popstate', e => {
+  const q = (e.state && e.state.q) ? e.state.q : '';
+  if (!q) loadHome(true);
+  else { searchInput.value = q; doSearch(true); }
+});
+loadHome(true);
 // Opened from a wallet token row as /?contract=MCT... : show that token's page directly.
 const contractParam = new URLSearchParams(location.search).get('contract');
-if (contractParam) { searchInput.value = contractParam; doSearch(); }
+if (contractParam) {
+  searchInput.value = contractParam;
+  history.replaceState(null, '', location.pathname);   // keep the contract out of the address bar and history
+  doSearch();
+}
 </script>
 </body>
 </html>
